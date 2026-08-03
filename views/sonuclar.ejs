@@ -1,0 +1,28 @@
+<%- include('partials/header', { title: 'Sonuçlar - Yarış Yönetim Sistemi', page_title: 'Sonuçlar' }) %>
+
+<h1>Sonuçlar</h1>
+<p class="text-muted">Gösterilen süreler, dalga başlangıcına göre düzeltilmiş yarış süreleridir.</p>
+
+<div class="card filtre-card">
+    <div class="form-group">
+        <label>Görünüm</label>
+        <select id="view-select">
+            <option value="category">Kategoriye Göre</option>
+            <option value="overall">Genel</option>
+            <option value="team">Takıma Göre</option>
+            <option value="fastest">En Hızlı Turlar</option>
+        </select>
+    </div>
+    <div class="form-group" id="category-export-group" style="display:none;">
+        <label>Dışa Aktarılacak Kategori</label>
+        <select id="export-category-select"></select>
+    </div>
+    <a class="btn" id="link-export-xlsx" href="#">Dışa Aktar (.xlsx)</a>
+    <a class="btn" id="link-export-pdf" href="#">Dışa Aktar (.pdf)</a>
+</div>
+
+<div id="results-container"></div>
+
+<script src="/static/js/sonuclar.js"></script>
+
+<%- include('partials/footer') %>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><%= typeof title !== 'undefined' ? title : 'Yarış Yönetim Sistemi' %></title>
+    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/race_manager.css">
+    <script src="/static/js/icons.js"></script>
+    <script src="/static/js/dialogs.js"></script>
+</head>
+<body>
+    <div class="app-shell">
+        <header class="app-topbar">
+            <div class="topbar-left">
+                <div class="topbar-brand">
+                    <span class="icon" id="sidebarBrandIcon"></span>
+                    <span class="brand-text">Yarış Yönetim Sistemi</span>
+                </div>
+                <div class="app-topbar-race" id="topbarRaceBadge">
+                    <span class="icon" id="topbarRaceIcon"></span>
+                    <span id="topbarRaceName">Açık yarış yok</span>
+                </div>
+            </div>
+
+            <nav class="topbar-nav">
+                <a href="/dashboard" class="topbar-link sidebar-link" data-path="/dashboard"><span class="icon" id="navIconTiming"></span><span>Yarış</span></a>
+                <a href="/kayit" class="topbar-link sidebar-link" data-path="/kayit"><span class="icon" id="navIconAthletes"></span><span>Sporcular</span></a>
+                <a href="/race-manager" class="topbar-link sidebar-link" data-path="/race-manager"><span class="icon" id="navIconRaceManager"></span><span>Yarış Yöneticisi</span></a>
+                <a href="/log" class="topbar-link sidebar-link" data-path="/log"><span class="icon" id="navIconLog"></span><span>Kayıt Defteri</span></a>
+                <a href="/sonuclar" class="topbar-link sidebar-link" data-path="/sonuclar"><span class="icon" id="navIconResults"></span><span>Sonuçlar</span></a>
+            </nav>
+
+            <div class="topbar-right">
+                <% if (typeof page_title !== 'undefined' && page_title) { %>
+                    <span class="topbar-page-title"><%= page_title %></span>
+                <% } %>
+                <div class="app-topbar-race" id="topbarPcClock" style="font-family: var(--font-mono); font-weight: 600;">--:--:--</div>
+            </div>
+        </header>
+
+        <div class="app-main">
+            <main class="app-content">

@@ -1,0 +1,150 @@
+<%- include('partials/header', { title: 'Yarış - Yarış Yönetim Sistemi', page_title: 'Yarış' }) %>
+
+<div class="dashboard-container" id="dashboardPageContainer">
+
+    <div class="panel-top-bar sticky-topbar">
+        <div class="quick-entry-wrapper" style="position: relative;">
+            <label for="bibQuickInput"><strong>Numara:</strong></label>
+            <input type="text" inputmode="numeric" pattern="[0-9]*" id="bibQuickInput" placeholder="Numarayı girin ve Enter'a basın" autofocus autocomplete="off" />
+            
+            <div id="athleteInfoPanel" class="athlete-info-panel">
+                <span id="entryFeedback" class="entry-feedback"></span>
+            </div>
+        </div>
+
+        <div class="stopwatch-compact-container">
+            <div id="stopwatchDisplay" class="stopwatch-display">00:00:00</div>
+            <div class="stopwatch-controls">
+                <button id="startBtn" class="btn btn-success">Başlat</button>
+                <button id="stopBtn" class="btn btn-warning">Durdur</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="section-header" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
+        <h2>Canlı Yarış Tablosu</h2>
+        <div class="category-tabs-actions" id="categoryTabsActions" style="display: none;">
+            <button id="btnPrevCategory" class="btn btn-sm btn-outline" title="Önceki Kategori (Ctrl + Sol Ok)">
+                <span class="icon">◀</span> Önceki
+            </button>
+            <button id="btnNextCategory" class="btn btn-sm btn-outline" title="Sonraki Kategori (Ctrl + Sağ Ok)">
+                Sonraki <span class="icon">▶</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Horizontal Category Tabs Bar -->
+    <div class="category-tabs-bar" id="categoryTabsBar" style="display: none;">
+        <div class="category-tabs-wrapper" id="categoryTabsNav">
+            <!-- Dynamic Category Tabs -->
+        </div>
+    </div>
+
+    <div id="categoryBreakdownsContainer" class="tab-content-area"></div>
+
+</div>
+
+<!-- Modernized Start Race Dialog -->
+<div id="raceStartOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal-box modern-modal">
+        <div class="modal-header">
+            <h3>Yarış Kronometresini Başlat</h3>
+            <button class="modal-close" id="btnCloseStartModal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="start-option-card">
+                <label class="radio-label">
+                    <input type="radio" name="startMode" value="now" checked>
+                    <div class="radio-content">
+                        <strong>Bilgisayar Saati (00:00:00)</strong>
+                        <span>Kronometreyi şu andan itibaren sıfırdan başlatır.</span>
+                    </div>
+                </label>
+            </div>
+            <div class="start-option-card">
+                <label class="radio-label">
+                    <input type="radio" name="startMode" value="custom">
+                    <div class="radio-content">
+                        <strong>Gerçek Başlangıç Saati</strong>
+                        <span>Yarışın gerçek başlama saatini girin (Örn: 09:00:00). Geçen süre bilgisayar saatinize göre hesaplanacaktır.</span>
+                    </div>
+                </label>
+            </div>
+            <div class="form-group" id="customStartTimeGroup" style="display:none; margin-top: 10px;">
+                <label for="customStartTimeInput">Başlangıç Saati (Saat:Dakika:Saniye)</label>
+                <input type="time" id="customStartTimeInput" step="1" class="form-control" style="font-size: 1.1rem;">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button id="btnConfirmStart" class="btn btn-primary">Başlat (Enter)</button>
+            <button id="btnCancelStart" class="btn btn-secondary">İptal (Esc)</button>
+        </div>
+    </div>
+</div>
+
+<!-- Sağ tık menüsü -->
+<div id="athleteContextMenu" class="context-menu" style="display:none;">
+    <div class="context-menu-item" id="ctxAddLap"><span class="icon">➕</span> Tur Ekle</div>
+    <div class="context-menu-item" id="ctxRemoveLap"><span class="icon">➖</span> Tur Sil</div>
+    <div class="context-menu-divider"></div>
+    <div class="context-menu-item" id="ctxSetDnf"><span class="icon">🚫</span> DNF İşaretle</div>
+    <div class="context-menu-item" id="ctxSetDns"><span class="icon">⚠️</span> DNS İşaretle</div>
+    <div class="context-menu-item" id="ctxSetDq"><span class="icon">⛔</span> DQ İşaretle</div>
+    <div class="context-menu-item" id="ctxResetStatus"><span class="icon">🔄</span> Durumu Kaldır</div>
+    <div class="context-menu-divider"></div>
+    <div class="context-menu-item" id="ctxSwapIdentity"><span class="icon">🔀</span> Sporcu Kimliğini Değiştir</div>
+</div>
+
+<!-- Manuel tur zamanı girişi -->
+<div id="manualLapOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal-box modern-modal">
+        <div class="modal-header">
+            <h3 id="manualLapTitle">Tur Ekle</h3>
+            <button class="modal-close" id="btnCloseManualLap">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="tab-buttons" style="display: flex; gap: 8px; margin-bottom: 15px;">
+                <button type="button" class="btn btn-sm btn-primary active" id="tabOptionClock">1. Gerçek Saat (Örn: 09:15:30)</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="tabOptionElapsed">2. Geçen Süre (Örn: 00:15:30)</button>
+            </div>
+            <div class="form-group">
+                <label id="lblManualTimeInput">Zaman Girin:</label>
+                <input type="text" id="manualLapTimeInput" class="form-control" placeholder="00:00:00 veya 00:00:00.000">
+                <small id="manualLapHint" class="text-muted" style="display: block; margin-top: 5px;">Yarış anındaki bilgisayar saatini girin.</small>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button id="btnConfirmManualLap" class="btn btn-primary">Kaydet</button>
+            <button id="btnCancelManualLap" class="btn btn-secondary">İptal</button>
+        </div>
+    </div>
+</div>
+
+<!-- Sporcu Kimliğini Değiştir Modal -->
+<div id="swapIdentityOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal-box modern-modal">
+        <div class="modal-header">
+            <h3>Sporcu Kimliğini Değiştir</h3>
+            <button class="modal-close" id="btnCloseSwapIdentity">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p>Seçili sporcunun tüm kimlik bilgileri (Göğüs No, Ad, Soyad, Lisans, Takım, Çip) hedef sporcu ile takas edilecektir. <strong>Tur ve zaman verileri değiştirilmeyecektir.</strong></p>
+            <div class="form-group">
+                <label>Kaynak Sporcu:</label>
+                <input type="text" id="swapSourceAthleteText" class="form-control" readonly disabled>
+            </div>
+            <div class="form-group">
+                <label for="swapTargetBibInput">Takas Yapılacak Hedef Göğüs Numarası:</label>
+                <input type="number" id="swapTargetBibInput" class="form-control" placeholder="Hedef Numara (Örn: 105)">
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button id="btnConfirmSwapIdentity" class="btn btn-primary">Kimlikleri Değiştir</button>
+            <button id="btnCancelSwapIdentity" class="btn btn-secondary">İptal</button>
+        </div>
+    </div>
+</div>
+
+<script src="/static/js/dashboard.js"></script>
+
+<%- include('partials/footer') %>

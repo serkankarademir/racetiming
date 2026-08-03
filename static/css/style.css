@@ -1,0 +1,4 @@
+/* Retired: every rule that used to live here (panel-top-bar, stopwatch,
+   category-section, sticky tables, ...) now lives in app.css as part of
+   the single dark-theme design system. Kept as an empty file rather than
+   deleted in case anything external still references the path. */

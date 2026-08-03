@@ -1,0 +1,231 @@
+// log.js - Passage Log page
+
+let logRows = [];
+let logTable, athleteLogTable;
+let currentAthlete = null;
+
+async function api(path, options = {}) {
+    const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Request to ${path} failed`);
+    return data;
+}
+
+async function loadCategories() {
+    const categories = await api('/api/categories');
+    const select = document.getElementById('filter-category');
+    select.innerHTML = '<option value="">Tüm Kategoriler</option>';
+    categories.forEach(cat => select.insertAdjacentHTML('beforeend', `<option value="${cat.id}">${cat.name}</option>`));
+}
+
+async function loadAthleteOptions() {
+    const athletes = await api('/api/athletes');
+    const select = document.getElementById('athlete-select');
+    select.innerHTML = '<option value="">Bir sporcu seçin...</option>';
+    athletes.forEach(a => select.insertAdjacentHTML(
+        'beforeend',
+        `<option value="${a.id}">#${a.bib_number} - ${a.first_name} ${a.last_name}</option>`,
+    ));
+}
+
+function logRowClass(row) {
+    if (row.removed) return 'log-removed';
+    if (row.edited) return 'log-edited';
+    if (row.manual_entry) return 'log-manual';
+    return '';
+}
+
+function setupLogTable() {
+    logTable = createDataTable(document.getElementById('log-table'), {
+        columns: [
+            { key: 'log_no', label: 'Sıra No', width: 60 },
+            { key: 'passage_time', label: 'Geçiş Zamanı', width: 110 },
+            { key: 'bib_number', label: 'Numara', width: 70 },
+            { key: 'first_name', label: 'Ad', width: 120 },
+            { key: 'last_name', label: 'Soyad', width: 120 },
+            { key: 'category_name', label: 'Kategori', width: 120 },
+            { key: 'lap_number', label: 'Tur', width: 60 },
+            { key: 'raw_time', label: 'Ham Zaman', width: 110 },
+            {
+                key: 'corrected_time',
+                label: 'Düzeltilmiş Zaman',
+                width: 140,
+                render: (row) => {
+                    if (row.edited && row.original_corrected_time) {
+                        return `<span style="text-decoration: line-through; color: #94a3b8; font-size: 0.85em;">${row.original_corrected_time}</span> <span style="color: #0284c7; font-weight: bold;">${row.corrected_time}</span>`;
+                    }
+                    return row.corrected_time;
+                }
+            },
+            { key: 'source', label: 'Kaynak', width: 80 },
+        ],
+        getRows: () => logRows,
+        rowClass: logRowClass,
+    });
+    logTable.render();
+}
+
+function setupAthleteLogTable() {
+    document.getElementById('athlete-log-table').innerHTML = '<p class="text-muted">Tur dökümünü görmek için yukarıdan bir sporcu seçin.</p>';
+}
+
+async function loadLogs() {
+    const params = new URLSearchParams();
+    const search = document.getElementById('search-box').value.trim();
+    const categoryId = document.getElementById('filter-category').value;
+    const lapNumber = document.getElementById('filter-lap').value;
+
+    if (search) params.append('search', search);
+    if (categoryId) params.append('category_id', categoryId);
+    if (lapNumber) params.append('lap_number', lapNumber);
+
+    logRows = await api(`/api/logs?${params.toString()}`);
+    logTable.render();
+}
+
+async function loadAthleteLaps(athleteId) {
+    if (!athleteId) {
+        document.getElementById('athleteLogActions').style.display = 'none';
+        setupAthleteLogTable();
+        return;
+    }
+
+    try {
+        currentAthlete = await api(`/api/logs/athlete/${athleteId}`);
+        document.getElementById('athleteLogActions').style.display = 'flex';
+
+        athleteLogTable = createDataTable(document.getElementById('athlete-log-table'), {
+            columns: [
+                { key: 'log_no', label: 'Kayıt No', width: 65 },
+                { key: 'lap_number', label: 'Tur', width: 60 },
+                { key: 'passage_time', label: 'Geçiş Saati', width: 110 },
+                { key: 'lap_time', label: 'Tur Süresi', width: 120 },
+                { key: 'total_time', label: 'Toplam Süre', width: 130 },
+                { key: 'source', label: 'Kaynak', width: 90 },
+            ],
+            getRows: () => currentAthlete.laps,
+            rowClass: logRowClass,
+            rowActions: (row) => `
+                <button class="btn btn-sm btn-edit-lap" data-id="${row.log_no}" data-time="${row.raw_time}">Düzenle</button>
+                ${row.removed ?
+                    `<button class="btn btn-sm btn-success btn-restore-lap" data-id="${row.log_no}">Geri Yükle</button>` :
+                    `<button class="btn btn-sm btn-danger btn-remove-lap" data-id="${row.log_no}">Sil</button>`
+                }
+            `
+        });
+        athleteLogTable.render();
+    } catch (e) {
+        document.getElementById('athlete-log-table').innerHTML = `<p class="text-danger">${e.message}</p>`;
+    }
+}
+
+document.getElementById('athlete-select')?.addEventListener('change', (e) => {
+    loadAthleteLaps(e.target.value);
+});
+
+document.getElementById('athlete-log-table')?.addEventListener('click', async (e) => {
+    const btnEdit = e.target.closest('.btn-edit-lap');
+    const btnRemove = e.target.closest('.btn-remove-lap');
+    const btnRestore = e.target.closest('.btn-restore-lap');
+
+    if (btnEdit) {
+        openEditLapModal(btnEdit.dataset.id, btnEdit.dataset.time);
+    } else if (btnRemove) {
+        if (!await dialogs.confirm('Bu tur silinsin mi? (Kayıt Defteri\'nde kırmızı üstü çizili kalacaktır)')) return;
+        try {
+            await api(`/api/laps/${btnRemove.dataset.id}`, { method: 'DELETE' });
+            const sel = document.getElementById('athlete-select');
+            if (sel) loadAthleteLaps(sel.value);
+            loadLogs();
+        } catch (err) { await dialogs.alert(err.message); }
+    } else if (btnRestore) {
+        if (!await dialogs.confirm('Bu tur tekrar aktif yapılsın mı?')) return;
+        try {
+            await api(`/api/laps/${btnRestore.dataset.id}/restore`, { method: 'POST' });
+            const sel = document.getElementById('athlete-select');
+            if (sel) loadAthleteLaps(sel.value);
+            loadLogs();
+        } catch (err) { await dialogs.alert(err.message); }
+    }
+});
+
+// --- Edit Lap Modal ---
+let targetEditLapId = null;
+
+function openEditLapModal(lapId, rawTime) {
+    targetEditLapId = lapId;
+    const lbl = document.getElementById('lblOriginalLapTime');
+    if (lbl) lbl.textContent = rawTime;
+    const inp = document.getElementById('editLapTimeInput');
+    if (inp) inp.value = rawTime;
+    const ov = document.getElementById('editLapOverlay');
+    if (ov) ov.style.display = 'flex';
+}
+
+function closeEditLapModal() {
+    const ov = document.getElementById('editLapOverlay');
+    if (ov) ov.style.display = 'none';
+}
+
+document.getElementById('btnCloseEditLapModal')?.addEventListener('click', closeEditLapModal);
+document.getElementById('btnCancelEditLap')?.addEventListener('click', closeEditLapModal);
+
+document.getElementById('btnConfirmEditLap')?.addEventListener('click', async () => {
+    const inp = document.getElementById('editLapTimeInput');
+    const newTime = inp ? inp.value.trim() : '';
+    if (!newTime) { await dialogs.alert('Yeni zamanı girin.'); return; }
+    try {
+        await api(`/api/laps/${targetEditLapId}`, {
+            method: 'PUT',
+            body: JSON.stringify({ raw_time: newTime })
+        });
+        closeEditLapModal();
+        const sel = document.getElementById('athlete-select');
+        if (sel) loadAthleteLaps(sel.value);
+        loadLogs();
+    } catch (err) { await dialogs.alert(err.message); }
+});
+
+// --- Add Lap directly from Athlete details ---
+document.getElementById('btnLogAddLap')?.addEventListener('click', async () => {
+    if (!currentAthlete) return;
+    const rawTime = await dialogs.prompt(`#${currentAthlete.bib_number} (${currentAthlete.first_name} ${currentAthlete.last_name}) için eklenecek tur zamanı (SS:DD:SS veya SS:DD:SS.mmm):`);
+    if (!rawTime) return;
+
+    try {
+        await api('/api/timing/manual-lap', {
+            method: 'POST',
+            body: JSON.stringify({ bib_number: currentAthlete.bib_number, raw_time: rawTime })
+        });
+        const sel = document.getElementById('athlete-select');
+        if (sel) loadAthleteLaps(sel.value);
+        loadLogs();
+    } catch (err) { await dialogs.alert(err.message); }
+});
+
+document.getElementById('search-box')?.addEventListener('input', () => {
+    clearTimeout(window._searchTimer);
+    window._searchTimer = setTimeout(loadLogs, 250);
+});
+document.getElementById('filter-category')?.addEventListener('change', loadLogs);
+document.getElementById('filter-lap')?.addEventListener('input', () => {
+    clearTimeout(window._lapTimer);
+    window._lapTimer = setTimeout(loadLogs, 250);
+});
+document.getElementById('btn-clear-filters')?.addEventListener('click', () => {
+    const sb = document.getElementById('search-box'); if (sb) sb.value = '';
+    const fc = document.getElementById('filter-category'); if (fc) fc.value = '';
+    const fl = document.getElementById('filter-lap'); if (fl) fl.value = '';
+    loadLogs();
+});
+
+(async function init() {
+    await loadCategories();
+    await loadAthleteOptions();
+    setupLogTable();
+    setupAthleteLogTable();
+    await loadLogs();
+})();

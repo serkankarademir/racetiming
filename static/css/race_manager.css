@@ -1,0 +1,4 @@
+/* Retired: every rule that used to live here (rm-main grid, toolbar,
+   panel, category-table, summary-table, ...) now lives in app.css as part
+   of the single dark-theme design system. Kept as an empty file rather
+   than deleted in case anything external still references the path. */

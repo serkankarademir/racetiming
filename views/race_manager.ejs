@@ -1,0 +1,42 @@
+<%- include('partials/header', { title: 'Yarış Yöneticisi - Yarış Yönetim Sistemi', page_title: 'Yarış Yöneticisi' }) %>
+
+<div class="rm-container">
+
+    <%- include('race/toolbar') %>
+
+    <%- include('race/new_race') %>
+
+    <div class="rm-main">
+
+        <div class="rm-left">
+
+            <%- include('race/race_list') %>
+            <%- include('race/backups') %>
+
+        </div>
+
+        <div class="rm-center">
+
+            <%- include('race/race_form') %>
+
+        </div>
+
+        <div class="rm-right">
+
+            <%- include('race/summary') %>
+
+        </div>
+
+    </div>
+
+    <div class="rm-bottom">
+
+        <%- include('race/categories') %>
+
+    </div>
+
+</div>
+
+<script src="/static/js/race_manager.js"></script>
+
+<%- include('partials/footer') %>
