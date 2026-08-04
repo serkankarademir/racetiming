@@ -221,44 +221,46 @@ p.text-muted { color: var(--text-muted); font-size: 0.85rem; margin-top: 0; }
     gap: 6px;
     margin-left: auto;
     white-space: nowrap;
+    user-select: none;
 }
 
-.statusbar-zoom .zoom-label {
-    font-size: 0.70rem;
-    color: var(--text-faint);
-}
-
-.statusbar-zoom .zoom-buttons {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    background: var(--bg-surface);
-    padding: 2px;
-    border-radius: var(--radius-sm);
+.statusbar-zoom .zoom-btn {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
     border: 1px solid var(--border-subtle);
-}
-
-.btn-zoom {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    font-size: 0.70rem;
-    padding: 1px 6px;
-    border-radius: 3px;
-    cursor: pointer;
-    line-height: 1.2;
-    transition: all 0.12s ease;
-}
-
-.btn-zoom:hover {
+    background: var(--bg-surface);
     color: var(--text);
-    background: var(--bg-surface-2);
+    font-size: 0.82rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+    transition: background 0.15s, transform 0.1s;
 }
 
-.btn-zoom.active {
-    background: var(--accent);
-    color: #ffffff;
-    font-weight: 600;
+.statusbar-zoom .zoom-btn:hover {
+    background: var(--bg-surface-2);
+    transform: scale(1.08);
+}
+
+.statusbar-zoom .zoom-slider {
+    width: 85px;
+    height: 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.statusbar-zoom .zoom-text {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    min-width: 36px;
+    text-align: right;
+    font-family: var(--font-mono, monospace);
 }
 
 /* ==========================================================================
@@ -482,30 +484,39 @@ table.data-table tbody tr:hover { background: var(--bg-elevated); }
 .filtre-card { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
 /* --- Timing page top bar --- */
+.app-content:has(#dashboardPageContainer) {
+    overflow: hidden;
+    padding: 8px 12px;
+}
+
+#dashboardPageContainer {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--topbar-height) - var(--statusbar-height) - 16px);
+    min-height: 0;
+    overflow: hidden;
+}
+
 .panel-top-bar {
     display: flex;
     justify-content: space-between;
     align-items: center;
     background: var(--bg-surface);
-    padding: 10px 18px;
-    border-radius: 0;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
-    border-left: none;
-    border-right: none;
-    border-top: none;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 12px;
-    position: sticky;
-    top: -14px;
-    z-index: 10;
-    margin: -14px -18px 12px;
+    flex-shrink: 0;
+    margin: 0 0 6px 0;
+    position: static;
 }
-.quick-entry-wrapper { display: flex; align-items: center; gap: 4px; }
+.quick-entry-wrapper { display: flex; align-items: center; gap: 6px; }
 .quick-entry-wrapper input {
-    padding: 9px 13px;
-    font-size: 1.05rem;
-    width: 220px;
-    margin-left: 10px;
+    padding: 5px 10px;
+    font-size: 0.95rem;
+    width: 180px;
+    margin-left: 6px;
     border: 2px solid var(--accent);
     border-radius: var(--radius-sm);
     font-family: var(--font-mono);
@@ -560,21 +571,25 @@ table.data-table tbody tr:hover { background: var(--bg-elevated); }
 }
 
 .stopwatch-compact-container {
-    text-align: right;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     background: var(--bg-surface-2);
-    padding: 10px 16px;
+    padding: 4px 10px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
 }
 .stopwatch-display {
     font-family: var(--font-mono);
-    font-size: 1.6rem;
+    font-size: 1.35rem;
     font-weight: 700;
     color: var(--text);
-    margin-bottom: 6px;
+    margin-bottom: 0;
     letter-spacing: 0.02em;
+    line-height: 1;
 }
-.stopwatch-controls button { padding: 5px 12px; font-size: 0.8rem; margin-left: 4px; }
+.stopwatch-controls { display: flex; align-items: center; gap: 4px; }
+.stopwatch-controls button { padding: 3px 8px; font-size: 0.78rem; margin-left: 0; }
 
 tr.row-touched { background: var(--bg-surface-2) !important; }
 tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
@@ -591,28 +606,28 @@ tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
 .category-tabs-bar {
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius);
-    padding: 6px 10px;
-    margin-bottom: 16px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    border-radius: var(--radius-sm);
+    padding: 3px 6px;
+    margin-bottom: 6px;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    flex-shrink: 0;
 }
 
 .category-tabs-wrapper {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
     overflow-x: auto;
     overflow-y: hidden;
     white-space: nowrap;
     scroll-behavior: smooth;
-    padding: 2px 2px 6px 2px;
-    /* Custom thin scrollbar for category tabs row */
+    padding: 1px;
     scrollbar-width: thin;
     scrollbar-color: var(--border-subtle) transparent;
 }
 
 .category-tabs-wrapper::-webkit-scrollbar {
-    height: 5px;
+    height: 4px;
 }
 .category-tabs-wrapper::-webkit-scrollbar-track {
     background: transparent;
@@ -628,17 +643,17 @@ tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
 .category-tab {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 9px 16px;
-    font-size: 0.88rem;
-    font-weight: 500;
+    gap: 6px;
+    padding: 4px 10px;
+    font-size: 0.80rem;
+    font-weight: 600;
     color: var(--text-muted);
     background: var(--bg-surface-2);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     cursor: pointer;
     user-select: none;
-    transition: all 0.18s ease;
+    transition: all 0.15s ease;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -654,21 +669,21 @@ tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
     background: var(--accent);
     border-color: var(--accent-dark);
     font-weight: 700;
-    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
 }
 
 .category-tab .tab-badge {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 2px 8px;
-    font-size: 0.74rem;
+    padding: 1px 6px;
+    font-size: 0.70rem;
     font-weight: 600;
-    border-radius: 12px;
+    border-radius: 10px;
     background: var(--bg-surface);
     color: var(--text-muted);
     border: 1px solid var(--border-subtle);
-    transition: all 0.18s ease;
+    transition: all 0.15s ease;
 }
 
 .category-tab.active .tab-badge {
@@ -710,10 +725,57 @@ tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
 .status-dns { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning); }
 .status-dq { background: var(--dq-soft); color: var(--dq); border: 1px solid var(--dq); }
 
-/* Race page: table headers sit in standard table flow so no athlete row is ever covered */
-#categoryBreakdownsContainer table.data-table th {
-    position: static;
+/* Category breakdowns content area - fills remaining vertical space */
+#categoryBreakdownsContainer {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
+
+#categoryBreakdownsContainer .category-group {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+}
+
+#categoryBreakdownsContainer .data-table-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: auto;
+    max-height: none;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+}
+
+#categoryBreakdownsContainer table.data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+#categoryBreakdownsContainer table.data-table th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--bg-elevated);
+    padding: 6px 8px;
+    font-size: 0.72rem;
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+}
+
+#categoryBreakdownsContainer table.data-table td {
+    padding: 4px 8px;
+    font-size: 0.82rem;
+    line-height: 1.25;
+}
+
 .finish-flag { color: var(--success); margin-left: 4px; }
 .finish-flag .icon { width: 13px; height: 13px; }
 
@@ -812,3 +874,366 @@ tr.row-dnf, tr.row-dns, tr.row-dq { color: var(--text-faint); }
     .topbar-link span:not(.icon) { display: none; }
     .topbar-link { padding: 6px 8px; }
 }
+
+/* ==========================================================================
+   Unknown Athlete & Compact Log Page Styling
+   ========================================================================== */
+
+:root {
+    --unknown-row-bg: #F46B52;
+    --unknown-row-color: #000000;
+}
+
+[data-theme="dark"], body.dark-mode {
+    --unknown-row-bg: #F46B52;
+    --unknown-row-color: #000000;
+}
+
+tr.row-unknown,
+.data-table tr.row-unknown,
+.tablo tr.row-unknown,
+tr.row-unknown td,
+.data-table tr.row-unknown td,
+.tablo tr.row-unknown td {
+    background-color: var(--unknown-row-bg) !important;
+    color: var(--unknown-row-color) !important;
+}
+
+tr.row-unknown td a,
+tr.row-unknown td span,
+tr.row-unknown td strong,
+tr.row-unknown td div {
+    color: var(--unknown-row-color) !important;
+}
+
+tr.row-unknown .status-pill {
+    background: rgba(0, 0, 0, 0.15) !important;
+    color: #000000 !important;
+    border-color: rgba(0, 0, 0, 0.3) !important;
+}
+
+.log-page-container {
+    padding: 6px 12px;
+}
+.log-page-container h2 {
+    font-size: 1.05rem;
+    margin: 0 0 6px 0;
+    font-weight: 700;
+}
+.log-table-wrapper .data-table-wrap {
+    max-height: calc(100vh - 165px);
+    overflow-y: auto;
+}
+
+/* ==========================================================================
+   Action Button Group & Action Cell
+   ========================================================================== */
+
+.action-btn-group {
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+}
+
+.btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: var(--radius-sm, 6px);
+    border: 1px solid var(--border);
+    background: var(--bg-surface-2);
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.btn-icon svg {
+    width: 15px;
+    height: 15px;
+    pointer-events: none;
+}
+
+/* Edit / Primary Blue Icon Button */
+.btn-icon-edit, .btn-icon-primary {
+    background: rgba(59, 130, 246, 0.12);
+    border-color: rgba(59, 130, 246, 0.35);
+    color: #3b82f6;
+}
+
+.btn-icon-edit:hover, .btn-icon-primary:hover {
+    background: #3b82f6;
+    border-color: #2563eb;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(59, 130, 246, 0.4);
+    transform: translateY(-1px);
+}
+
+/* Delete / Danger Red Icon Button */
+.btn-icon-danger {
+    background: rgba(239, 68, 68, 0.12);
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #ef4444;
+}
+
+.btn-icon-danger:hover {
+    background: #ef4444;
+    border-color: #dc2626;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(239, 68, 68, 0.4);
+    transform: translateY(-1px);
+}
+
+/* Success Green Icon Button */
+.btn-icon-success {
+    background: rgba(34, 197, 94, 0.12);
+    border-color: rgba(34, 197, 94, 0.35);
+    color: #22c55e;
+}
+
+.btn-icon-success:hover {
+    background: #22c55e;
+    border-color: #16a34a;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(34, 197, 94, 0.4);
+    transform: translateY(-1px);
+}
+
+th.th-actions, td.td-actions {
+    width: 84px !important;
+    min-width: 84px !important;
+    max-width: 84px !important;
+    text-align: center !important;
+    padding: 4px 6px !important;
+}
+
+/* ==========================================================================
+   Category Tab Summary Tooltip
+   ========================================================================== */
+
+.category-tooltip {
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 0.82rem;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+    min-width: 150px;
+    backdrop-filter: blur(8px);
+    transition: opacity 0.12s ease;
+}
+.category-tooltip .tooltip-title {
+    font-weight: 700;
+    font-size: 0.88rem;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+.category-tooltip .tooltip-divider {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 6px 0 8px 0;
+}
+.category-tooltip .tooltip-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+    gap: 12px;
+}
+.category-tooltip .tooltip-row:last-child {
+    margin-bottom: 0;
+}
+.category-tooltip .tooltip-row span {
+    color: var(--text-muted);
+}
+.category-tooltip .tooltip-row strong {
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* Universal Status Bar Zoom Widget */
+
+/* ==========================================================================
+   Results Page Compact & Sticky Styling
+   ========================================================================== */
+
+.results-page-container {
+    padding: 6px 12px;
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - var(--topbar-height) - var(--statusbar-height));
+    overflow: hidden;
+}
+
+.results-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    margin-bottom: 6px;
+    flex-shrink: 0;
+}
+
+.results-view-select {
+    width: auto;
+    min-width: 170px;
+    padding: 5px 10px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-2);
+    color: var(--text);
+}
+
+.results-export-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-export {
+    padding: 5px 12px;
+    font-size: 0.80rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-export:hover {
+    background: var(--bg-elevated);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.sticky-tabs-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin-bottom: 6px;
+}
+
+.results-table-scroll-container {
+    flex: 1;
+    overflow-y: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    position: relative;
+}
+
+.results-table-scroll-container table.tablo {
+    border: none;
+    border-radius: 0;
+    margin: 0;
+    width: 100%;
+}
+
+.results-table-scroll-container table.tablo th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-elevated);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+    padding: 8px 10px;
+    font-size: 0.74rem;
+}
+
+.results-table-scroll-container table.tablo td {
+    padding: 6px 10px;
+    font-size: 0.84rem;
+}
+
+.results-summary-footer {
+    padding: 6px 12px;
+    background: var(--bg-elevated);
+    border-top: 1px solid var(--border-subtle);
+    font-size: 0.80rem;
+    color: var(--text-muted);
+    margin: 0;
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+}
+
+/* Athletes Page & Compact Filters Layout */
+.athletes-page-container, .results-page-container {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 82px);
+    overflow: hidden;
+    padding: 6px 12px;
+}
+
+.athletes-toolbar, .results-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 5px 10px;
+    margin-bottom: 6px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+
+.toolbar-left-group, .toolbar-center-filters, .results-export-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.toolbar-divider {
+    color: var(--border);
+    margin: 0 2px;
+}
+
+.results-table-scroll-container .data-table-wrap {
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: auto;
+}
+
+.results-table-scroll-container table.data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.results-table-scroll-container table.data-table th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-elevated);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.18);
+    padding: 8px 10px;
+    font-size: 0.74rem;
+}
+
+.results-table-scroll-container table.data-table td {
+    padding: 6px 10px;
+    font-size: 0.84rem;
+}
+
+

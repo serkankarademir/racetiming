@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
+import { TimeService } from './timeService.js';
 
 const regularFontPath = '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf';
 const boldFontPath = '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf';
@@ -57,7 +58,7 @@ function drawHeader(doc, fonts, title, raceName, categoryName, metadata) {
 
 function addFooters(doc, fonts) {
     const pages = doc.bufferedPageRange();
-    const printTimeStr = `Yazdırma Tarihi: ${new Date().toLocaleString('tr-TR')}`;
+    const printTimeStr = `Yazdırma Tarihi: ${TimeService.formatLogTimestamp()}`;
 
     for (let i = 0; i < pages.count; i++) {
         doc.switchToPage(i);
@@ -72,7 +73,7 @@ function addFooters(doc, fonts) {
 /**
  * Generate Start List PDF
  */
-export function generateStartListPDF(res, data, config, categoryId) {
+export function generateStartListPDF(res, data, config, categoryId, teamParam) {
     let category = null;
     let athletes = data.athletes || [];
 
@@ -82,6 +83,10 @@ export function generateStartListPDF(res, data, config, categoryId) {
         if (category) {
             athletes = athletes.filter(a => a.category_id === cId);
         }
+    }
+
+    if (teamParam) {
+        athletes = athletes.filter(a => (a.team || '').trim().toLowerCase() === teamParam.trim().toLowerCase());
     }
 
     athletes.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
@@ -220,19 +225,28 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
 
     let currentY = drawHeader(doc, fonts, 'YARIŞ SONUÇLARI', raceName, categoryName || 'Genel Klasman', metadata);
 
+    const isOverall = !categoryName;
+
     // Columns configuration
     const columns = [
-        { key: 'position', label: 'Sıra', width: 45, align: 'center' },
-        { key: 'bib', label: 'Göğüs No', width: 55, align: 'center' },
-        { key: 'first_name', label: 'Ad', width: 95, align: 'left' },
-        { key: 'last_name', label: 'Soyad', width: 95, align: 'left' },
-        { key: 'license', label: 'Lisans No', width: 85, align: 'left' },
-        { key: 'team', label: 'Takım', width: 140, align: 'left' },
-        { key: 'birth_year', label: 'D.Yılı', width: 50, align: 'center' },
-        { key: 'laps', label: 'Tur', width: 45, align: 'center' },
-        { key: 'time', label: 'Zaman', width: 80, align: 'center' },
-        { key: 'gap', label: 'Fark', width: 80, align: 'center' }
+        { key: 'position', label: 'Sıra', width: 40, align: 'center' },
+        { key: 'bib', label: 'Göğüs No', width: 50, align: 'center' },
+        { key: 'first_name', label: 'Ad', width: isOverall ? 80 : 95, align: 'left' },
+        { key: 'last_name', label: 'Soyad', width: isOverall ? 80 : 95, align: 'left' },
+        { key: 'license', label: 'Lisans No', width: isOverall ? 75 : 85, align: 'left' },
+        { key: 'team', label: 'Takım', width: isOverall ? 105 : 140, align: 'left' },
+        { key: 'birth_year', label: 'D.Yılı', width: 45, align: 'center' },
     ];
+
+    if (isOverall) {
+        columns.push({ key: 'category', label: 'Kategori', width: 85, align: 'left' });
+    }
+
+    columns.push(
+        { key: 'laps', label: 'Tur', width: 40, align: 'center' },
+        { key: 'time', label: 'Zaman', width: 75, align: 'center' },
+        { key: 'gap', label: 'Fark', width: 75, align: 'center' }
+    );
 
     const startX = 36;
     const rowHeight = 20;
@@ -287,6 +301,7 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
             license: e.license_number || '-',
             team: e.team || '-',
             birth_year: String(e.birth_year || '-'),
+            category: e.category_name || '-',
             laps: isLapRace ? String(e.laps_completed ?? '-') : '-',
             time: e.adjusted_time || '-',
             gap: e.gap || '-'
@@ -329,7 +344,7 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
        .text('ÖZET İSTATİSTİKLER', summaryX + 10, currentY + 8);
 
     doc.font(fonts.regular).fontSize(9).fillColor('#334155');
-    doc.text(`Başlayanlar (Starters): ${startersCount}`, summaryX + 10, currentY + 26);
+    doc.text(`Toplam (Total): ${startersCount}`, summaryX + 10, currentY + 26);
     doc.text(`Bitirenler (Finishers): ${finishersCount}`, summaryX + 10, currentY + 42);
     doc.text(`DNF: ${dnfCount}   |   DNS: ${dnsCount}   |   DQ: ${dqCount}`, summaryX + 10, currentY + 58);
 

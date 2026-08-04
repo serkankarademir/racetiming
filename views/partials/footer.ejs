@@ -7,14 +7,11 @@
                     <span id="statusCategoryCount">Kategori: -</span>
                     <span id="statusClockTime" style="font-family: var(--font-mono); font-weight: 600;"></span>
                 </div>
-                <div class="statusbar-zoom">
-                    <span class="zoom-label">Ölçek:</span>
-                    <div class="zoom-buttons">
-                        <button type="button" class="btn-zoom" data-zoom="80">80%</button>
-                        <button type="button" class="btn-zoom active" data-zoom="100">100%</button>
-                        <button type="button" class="btn-zoom" data-zoom="110">110%</button>
-                        <button type="button" class="btn-zoom" data-zoom="125">125%</button>
-                    </div>
+                <div class="statusbar-zoom" id="appZoomWidget">
+                    <button type="button" class="zoom-btn" id="btnAppZoomOut" title="Küçült (-5%)">-</button>
+                    <input type="range" id="appZoomRangeInput" min="50" max="150" step="5" value="100" class="zoom-slider">
+                    <button type="button" class="zoom-btn" id="btnAppZoomIn" title="Büyüt (+5%)">+</button>
+                    <span id="appZoomPercentDisplay" class="zoom-text">100%</span>
                 </div>
             </footer>
         </div>

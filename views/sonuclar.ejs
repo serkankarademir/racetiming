@@ -1,27 +1,42 @@
 <%- include('partials/header', { title: 'Sonuçlar - Yarış Yönetim Sistemi', page_title: 'Sonuçlar' }) %>
 
-<h1>Sonuçlar</h1>
-<p class="text-muted">Gösterilen süreler, dalga başlangıcına göre düzeltilmiş yarış süreleridir.</p>
+<div class="results-page-container">
+    <div class="results-toolbar">
+        <div class="toolbar-left-group">
+            <select id="view-select" class="results-view-select" title="Görünüm Modu">
+                <option value="category">Kategoriye Göre</option>
+                <option value="overall">Genel</option>
+                <option value="team">Takıma Göre</option>
+                <option value="fastest">En Hızlı Turlar</option>
+            </select>
+            <select id="results-filter-category" class="results-view-select" title="Kategori" style="min-width: 140px;">
+                <option value="">Tüm Kategoriler</option>
+            </select>
+            <select id="results-filter-team" class="results-view-select" title="Takım" style="min-width: 140px;">
+                <option value="">Tüm Takımlar</option>
+            </select>
+        </div>
 
-<div class="card filtre-card">
-    <div class="form-group">
-        <label>Görünüm</label>
-        <select id="view-select">
-            <option value="category">Kategoriye Göre</option>
-            <option value="overall">Genel</option>
-            <option value="team">Takıma Göre</option>
-            <option value="fastest">En Hızlı Turlar</option>
-        </select>
+        <div class="results-export-actions">
+            <a class="btn btn-sm btn-export" id="link-export-xlsx" href="#" title="Excel Dışa Aktar">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                <span>Excel</span>
+            </a>
+            <a class="btn btn-sm btn-export" id="link-export-pdf" href="#" title="PDF Dışa Aktar">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="16 13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><path d="M10 9H8"/></svg>
+                <span>PDF</span>
+            </a>
+        </div>
     </div>
-    <div class="form-group" id="category-export-group" style="display:none;">
-        <label>Dışa Aktarılacak Kategori</label>
-        <select id="export-category-select"></select>
+
+    <div id="resultsCategoryTabsBar" class="category-tabs-bar sticky-tabs-bar" style="display: none;">
+        <div id="resultsCategoryTabsWrapper" class="category-tabs-wrapper"></div>
     </div>
-    <a class="btn" id="link-export-xlsx" href="#">Dışa Aktar (.xlsx)</a>
-    <a class="btn" id="link-export-pdf" href="#">Dışa Aktar (.pdf)</a>
+
+    <div id="results-table-scroll-container" class="results-table-scroll-container">
+        <div id="results-container"></div>
+    </div>
 </div>
-
-<div id="results-container"></div>
 
 <script src="/static/js/sonuclar.js"></script>
 

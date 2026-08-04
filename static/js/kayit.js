@@ -1,9 +1,18 @@
-// kayit.js - Athlete Manager
+// kayit.js - Robust Athlete Manager with Permanent Single State Filter Architecture
 
 let categories = [];
+let allAthletes = [];
 let currentAthletes = [];
 let editingId = null;
-let table;
+let table = null;
+
+// Single Source of Truth for Filter State
+const filterState = {
+    search: '',
+    viewMode: 'all', // 'all', 'category', 'team'
+    categoryId: '',  // category id as string, '' for all
+    team: ''         // team name as string, '' for all
+};
 
 async function api(path, options = {}) {
     const res = await fetch(path, {
@@ -15,27 +24,130 @@ async function api(path, options = {}) {
     return data;
 }
 
+let lastCategoriesJson = '';
 async function loadCategories() {
     categories = await api('/api/categories');
 
+    // Populate modal form dropdown
     const formSelect = document.getElementById('category_id');
+    if (formSelect) {
+        let formHtml = '<option value="">Kategorisiz</option>';
+        categories.forEach(cat => {
+            formHtml += `<option value="${cat.id}">${cat.name}</option>`;
+        });
+        formSelect.innerHTML = formHtml;
+    }
+
+    // Populate filter dropdown if list changed
+    const currentCatJson = JSON.stringify(categories);
     const filterSelect = document.getElementById('filter-category');
-    formSelect.innerHTML = '<option value="">Kategorisiz</option>';
-    filterSelect.innerHTML = '<option value="">Tüm Kategoriler</option>';
+    if (filterSelect && currentCatJson !== lastCategoriesJson) {
+        lastCategoriesJson = currentCatJson;
+        let filterHtml = '<option value="">Tüm Kategoriler</option>';
+        categories.forEach(cat => {
+            filterHtml += `<option value="${cat.id}">${cat.name}</option>`;
+        });
+        filterSelect.innerHTML = filterHtml;
+        filterSelect.value = filterState.categoryId;
+    }
+
+    renderCategoryTabsNav();
+}
+
+function renderCategoryTabsNav() {
+    const tabsBar = document.getElementById('athletesCategoryTabsBar');
+    const wrapper = document.getElementById('athletesCategoryTabsWrapper');
+    if (!tabsBar || !wrapper) return;
+
+    if (!categories || categories.length === 0) {
+        tabsBar.style.display = 'none';
+        return;
+    }
+
+    tabsBar.style.display = 'block';
+
+    let html = `<button type="button" class="category-tab ${!filterState.categoryId ? 'active' : ''}" data-category-id="">
+        <span class="tab-name">Tüm Sporcular</span>
+    </button>`;
 
     categories.forEach(cat => {
-        formSelect.insertAdjacentHTML('beforeend', `<option value="${cat.id}">${cat.name}</option>`);
-        filterSelect.insertAdjacentHTML('beforeend', `<option value="${cat.id}">${cat.name}</option>`);
+        const isActive = String(cat.id) === String(filterState.categoryId);
+        html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
+            <span class="tab-name">${cat.name}</span>
+        </button>`;
     });
+
+    wrapper.innerHTML = html;
+}
+
+function syncFilterUIDisplay() {
+    // Synchronize DOM control values with filterState without replacing elements
+    const searchBox = document.getElementById('search-box');
+    if (searchBox && document.activeElement !== searchBox) {
+        searchBox.value = filterState.search;
+    }
+
+    const viewSelect = document.getElementById('view-mode-select');
+    if (viewSelect) viewSelect.value = filterState.viewMode;
+
+    const filterCategory = document.getElementById('filter-category');
+    if (filterCategory) filterCategory.value = filterState.categoryId;
+
+    const filterTeam = document.getElementById('filter-team');
+    if (filterTeam) filterTeam.value = filterState.team;
+
+    // Sync active tabs
+    const wrapper = document.getElementById('athletesCategoryTabsWrapper');
+    if (wrapper) {
+        wrapper.querySelectorAll('.category-tab').forEach(btn => {
+            const catId = btn.dataset.categoryId || '';
+            if (String(catId) === String(filterState.categoryId)) {
+                btn.classList.add('active');
+            } else {
+                btn.classList.remove('active');
+            }
+        });
+    }
+}
+
+let lastTeamsJson = '';
+function populateTeamDropdown() {
+    const teamSelect = document.getElementById('filter-team');
+    if (!teamSelect) return;
+
+    const teamsSet = new Set();
+    allAthletes.forEach(a => {
+        if (a.team && a.team.trim()) {
+            teamsSet.add(a.team.trim());
+        }
+    });
+
+    const sortedTeams = Array.from(teamsSet).sort((a, b) => a.localeCompare(b, 'tr'));
+    const currentJson = JSON.stringify(sortedTeams);
+
+    if (currentJson !== lastTeamsJson) {
+        lastTeamsJson = currentJson;
+        let html = '<option value="">Tüm Takımlar</option>';
+        sortedTeams.forEach(t => {
+            html += `<option value="${t}">${t}</option>`;
+        });
+        teamSelect.innerHTML = html;
+    }
+
+    teamSelect.value = filterState.team;
 }
 
 function setupTable() {
-    table = createDataTable(document.getElementById('athlete-table'), {
+    const tableContainer = document.getElementById('athlete-table');
+    if (!tableContainer) return;
+
+    table = createDataTable(tableContainer, {
         columns: [
             { key: '_row', label: '#', width: 45, render: (row, index) => index + 1 },
             { key: 'bib_number', label: 'Numara', width: 70 },
             { key: 'first_name', label: 'Ad', width: 130 },
             { key: 'last_name', label: 'Soyad', width: 130 },
+            { key: 'category_name', label: 'Kategori', width: 120, render: (row) => row.category_name || 'Kategorisiz' },
             { key: 'license_number', label: 'Lisans No', width: 110 },
             { key: 'team', label: 'Takım', width: 130 },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90 },
@@ -44,48 +156,148 @@ function setupTable() {
             { key: 'chip_id', label: 'Çip ID', width: 100 },
         ],
         getRows: () => currentAthletes,
-        rowClass: (row) => row.has_activity ? 'row-touched' : '',
+        rowClass: (row) => (row.is_unknown || row.first_name === 'Unknown' || row.category_name === 'Unknown') ? 'row-unknown' : (row.has_activity ? 'row-touched' : ''),
         rowActions: (row) => `
-            <button class="btn-edit btn btn-sm" data-id="${row.id}">Düzenle</button>
-            <button class="btn-danger btn-sil btn btn-sm" data-id="${row.id}">Sil</button>
+            <div class="action-btn-group">
+                <button type="button" class="btn-icon btn-icon-edit btn-edit" data-id="${row.id}" title="Sporcuyu Düzenle" aria-label="Sporcuyu Düzenle">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                    </svg>
+                </button>
+                <button type="button" class="btn-icon btn-icon-danger btn-sil" data-id="${row.id}" title="Sporcuyu Sil" aria-label="Sporcuyu Sil">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                        <line x1="10" y1="11" x2="10" y2="17"></line>
+                        <line x1="14" y1="11" x2="14" y2="17"></line>
+                    </svg>
+                </button>
+            </div>
         `,
     });
     table.render();
 
-    document.getElementById('athlete-table')?.addEventListener('click', (e) => {
-        if (e.target.classList.contains('btn-sil')) {
-            deleteAthlete(e.target.dataset.id);
-        } else if (e.target.classList.contains('btn-edit')) {
-            const athlete = currentAthletes.find(a => String(a.id) === e.target.dataset.id);
+    tableContainer.addEventListener('click', (e) => {
+        const silBtn = e.target.closest('.btn-sil');
+        const editBtn = e.target.closest('.btn-edit');
+        if (silBtn) {
+            deleteAthlete(silBtn.dataset.id);
+        } else if (editBtn) {
+            const athlete = allAthletes.find(a => String(a.id) === editBtn.dataset.id);
             if (athlete) startEdit(athlete);
         }
     });
 }
 
-async function loadAthletes() {
-    const search = document.getElementById('search-box').value.trim();
-    const categoryId = document.getElementById('filter-category').value;
+async function fetchAllAthletes() {
+    allAthletes = await api('/api/athletes');
+    populateTeamDropdown();
+    applyFiltersAndRender();
+}
 
-    const params = new URLSearchParams();
-    if (search) params.append('search', search);
-    if (categoryId) params.append('category_id', categoryId);
+function applyFiltersAndRender() {
+    currentAthletes = allAthletes.filter(a => {
+        // Category filter
+        if (filterState.categoryId && String(a.category_id) !== String(filterState.categoryId)) {
+            return false;
+        }
+        // Team filter
+        if (filterState.team && (a.team || '').trim().toLowerCase() !== filterState.team.toLowerCase()) {
+            return false;
+        }
+        // Text search
+        if (filterState.search) {
+            const bib = String(a.bib_number || '');
+            const fn = (a.first_name || '').toLowerCase();
+            const ln = (a.last_name || '').toLowerCase();
+            const full = `${fn} ${ln}`;
+            const lic = (a.license_number || '').toLowerCase();
+            const tm = (a.team || '').toLowerCase();
+            const cat = (a.category_name || '').toLowerCase();
 
-    currentAthletes = await api(`/api/athletes?${params.toString()}`);
-    table.render();
+            const match = bib.includes(filterState.search) || fn.includes(filterState.search) || ln.includes(filterState.search) ||
+                          full.includes(filterState.search) || lic.includes(filterState.search) || tm.includes(filterState.search) || cat.includes(filterState.search);
+            if (!match) return false;
+        }
+        return true;
+    });
+
+    if (table) table.render();
     updateExportLinks();
 }
 
 function updateExportLinks() {
-    const categoryId = document.getElementById('filter-category').value;
-    const suffix = categoryId ? `?category_id=${categoryId}&format=` : '?format=';
-    document.getElementById('link-export-xlsx').href = `/api/athletes/export${suffix}xlsx`;
-    document.getElementById('link-export-pdf').href = `/api/athletes/export${suffix}pdf`;
+    const params = new URLSearchParams();
+    if (filterState.categoryId) params.append('category_id', filterState.categoryId);
+    if (filterState.team) params.append('team', filterState.team);
+    if (filterState.search) params.append('search', filterState.search);
+
+    const qs = params.toString();
+    const suffix = qs ? `?${qs}&format=` : '?format=';
+
+    const linkXlsx = document.getElementById('link-export-xlsx');
+    const linkPdf = document.getElementById('link-export-pdf');
+
+    if (linkXlsx) linkXlsx.href = `/api/athletes/export${suffix}xlsx`;
+    if (linkPdf) linkPdf.href = `/api/athletes/export${suffix}pdf`;
+}
+
+function setupFilterEventListeners() {
+    // Attach listeners ONCE on permanent DOM elements
+    const searchBox = document.getElementById('search-box');
+    if (searchBox) {
+        searchBox.addEventListener('input', (e) => {
+            filterState.search = e.target.value.toLowerCase().trim();
+            applyFiltersAndRender();
+        });
+    }
+
+    const viewModeSelect = document.getElementById('view-mode-select');
+    if (viewModeSelect) {
+        viewModeSelect.addEventListener('change', (e) => {
+            filterState.viewMode = e.target.value;
+            syncFilterUIDisplay();
+            applyFiltersAndRender();
+        });
+    }
+
+    const filterCategorySelect = document.getElementById('filter-category');
+    if (filterCategorySelect) {
+        filterCategorySelect.addEventListener('change', (e) => {
+            filterState.categoryId = e.target.value;
+            syncFilterUIDisplay();
+            applyFiltersAndRender();
+        });
+    }
+
+    const filterTeamSelect = document.getElementById('filter-team');
+    if (filterTeamSelect) {
+        filterTeamSelect.addEventListener('change', (e) => {
+            filterState.team = e.target.value;
+            syncFilterUIDisplay();
+            applyFiltersAndRender();
+        });
+    }
+
+    const tabsWrapper = document.getElementById('athletesCategoryTabsWrapper');
+    if (tabsWrapper) {
+        tabsWrapper.addEventListener('click', (e) => {
+            const tabBtn = e.target.closest('.category-tab');
+            if (!tabBtn) return;
+            e.preventDefault();
+
+            filterState.categoryId = tabBtn.dataset.categoryId || '';
+            syncFilterUIDisplay();
+            applyFiltersAndRender();
+        });
+    }
 }
 
 async function deleteAthlete(id) {
     if (!await dialogs.confirm('Bu sporcu silinsin mi?')) return;
     await api(`/api/athletes/${id}`, { method: 'DELETE' });
-    loadAthletes();
+    await fetchAllAthletes();
 }
 
 function openAthleteModal(title = 'Yeni Sporcu Ekle') {
@@ -154,7 +366,7 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
             await api('/api/athletes', { method: 'POST', body: JSON.stringify(payload) });
         }
         closeAthleteModal();
-        loadAthletes();
+        await fetchAllAthletes();
     } catch (err) {
         if (messageEl) {
             messageEl.style.color = '#dc2626';
@@ -177,7 +389,7 @@ if (fileTriggerBtn && fileInput) {
 
 document.getElementById('btn-import')?.addEventListener('click', async () => {
     const messageEl = document.getElementById('import-message');
-    if (messageEl) messageEl.textContent = '';
+    if (messageEl) messageEl.style.display = 'block';
 
     if (!fileInput || !fileInput.files || !fileInput.files.length) {
         if (messageEl) messageEl.textContent = 'Önce bir .xlsx dosyası seçin.';
@@ -197,7 +409,7 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
             messageEl.textContent = `${data.imported} sporcu içe aktarıldı.` +
                 (data.errors.length ? ` ${data.errors.length} satırda hata var: ${data.errors.join('; ')}` : '');
         }
-        loadAthletes();
+        await fetchAllAthletes();
     } catch (err) {
         if (messageEl) {
             messageEl.style.color = '#dc2626';
@@ -206,14 +418,9 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
     }
 });
 
-document.getElementById('search-box')?.addEventListener('input', () => {
-    clearTimeout(window._searchTimer);
-    window._searchTimer = setTimeout(loadAthletes, 250);
-});
-document.getElementById('filter-category')?.addEventListener('change', loadAthletes);
-
 (async function init() {
+    setupFilterEventListeners();
     await loadCategories();
     setupTable();
-    await loadAthletes();
+    await fetchAllAthletes();
 })();

@@ -37,7 +37,7 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
                 <span class="col-resizer" data-key="${col.key}"></span>
             </th>`;
         });
-        if (rowActions) html += '<th style="width:120px;">İşlemler</th>';
+        if (rowActions) html += '<th class="th-actions" style="width:84px; text-align:center;">İşlemler</th>';
         html += '</tr></thead><tbody>';
 
         if (rows.length === 0) {
@@ -51,7 +51,7 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
                 const value = col.render ? col.render(row, index) : (row[col.key] ?? '-');
                 html += `<td title="${String(value).replace(/"/g, '&quot;')}">${value}</td>`;
             });
-            if (rowActions) html += `<td>${rowActions(row)}</td>`;
+            if (rowActions) html += `<td class="td-actions" style="text-align:center;">${rowActions(row)}</td>`;
             html += '</tr>';
         });
 

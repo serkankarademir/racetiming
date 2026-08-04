@@ -32,10 +32,14 @@ async function loadAthleteOptions() {
 }
 
 function logRowClass(row) {
-    if (row.removed) return 'log-removed';
-    if (row.edited) return 'log-edited';
-    if (row.manual_entry) return 'log-manual';
-    return '';
+    const classes = [];
+    if (row.is_unknown || row.first_name === 'Unknown' || row.category_name === 'Unknown') {
+        classes.push('row-unknown');
+    }
+    if (row.removed) classes.push('log-removed');
+    else if (row.edited) classes.push('log-edited');
+    else if (row.manual_entry) classes.push('log-manual');
+    return classes.join(' ');
 }
 
 function setupLogTable() {
@@ -69,7 +73,7 @@ function setupLogTable() {
 }
 
 function setupAthleteLogTable() {
-    document.getElementById('athlete-log-table').innerHTML = '<p class="text-muted">Tur dökümünü görmek için yukarıdan bir sporcu seçin.</p>';
+    document.getElementById('athlete-log-table').innerHTML = '';
 }
 
 async function loadLogs() {
@@ -109,11 +113,30 @@ async function loadAthleteLaps(athleteId) {
             getRows: () => currentAthlete.laps,
             rowClass: logRowClass,
             rowActions: (row) => `
-                <button class="btn btn-sm btn-edit-lap" data-id="${row.log_no}" data-time="${row.raw_time}">Düzenle</button>
-                ${row.removed ?
-                    `<button class="btn btn-sm btn-success btn-restore-lap" data-id="${row.log_no}">Geri Yükle</button>` :
-                    `<button class="btn btn-sm btn-danger btn-remove-lap" data-id="${row.log_no}">Sil</button>`
-                }
+                <div class="action-btn-group">
+                    <button type="button" class="btn-icon btn-icon-edit btn-edit-lap" data-id="${row.log_no}" data-time="${row.raw_time}" title="Turu Düzenle" aria-label="Turu Düzenle">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                        </svg>
+                    </button>
+                    ${row.removed ?
+                        `<button type="button" class="btn-icon btn-icon-success btn-restore-lap" data-id="${row.log_no}" title="Turu Geri Yükle" aria-label="Turu Geri Yükle">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="1 4 1 10 7 10"></polyline>
+                                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                            </svg>
+                        </button>` :
+                        `<button type="button" class="btn-icon btn-icon-danger btn-remove-lap" data-id="${row.log_no}" title="Turu Sil" aria-label="Turu Sil">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="3 6 5 6 21 6"></polyline>
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                <line x1="10" y1="11" x2="10" y2="17"></line>
+                                <line x1="14" y1="11" x2="14" y2="17"></line>
+                            </svg>
+                        </button>`
+                    }
+                </div>
             `
         });
         athleteLogTable.render();

@@ -62,7 +62,7 @@ function updateLiveBibPreview() {
         showFeedback(`#${matchedAthlete.bib_number} - ${matchedAthlete.first_name} ${matchedAthlete.last_name} (${matchedCategory}) | Tur: ${matchedAthlete.lap_count}`, false);
         window._feedbackKeepAlive = true;
     } else {
-        showFeedback(`Numara #${bibNumber} için kayıtlı sporcu yok`, true);
+        showFeedback(`#${bibNumber} - Bilinmeyen Sporcu (Bilinmeyen Kategoriye Eklenecek)`, false);
         window._feedbackKeepAlive = true;
     }
 }
@@ -168,7 +168,7 @@ if (bibInput) {
         }
 
         bibInput.value = '';
-        bibInput.focus();
+        bibInput.focus({ preventScroll: true });
     });
 }
 
@@ -186,17 +186,64 @@ async function applyStatus(bibNumber, status) {
 
 // --- Live Board Table Render & Category Tab Management ---
 let latestBoard = {};
-let activeCategoryTab = localStorage.getItem('race_active_category_tab') || null;
+let activeCategoryTab = localStorage.getItem('race_active_category_tab') || '__all__';
 
-function statusRowClass(status, hasTouched) {
-    if (status === 'dnf') return 'row-dnf';
-    if (status === 'dns') return 'row-dns';
-    if (status === 'dq') return 'row-dq';
-    if (hasTouched) return 'row-touched';
-    return '';
+function statusRowClass(status, hasTouched, isUnknown) {
+    const classes = [];
+    if (isUnknown) classes.push('row-unknown');
+    if (status === 'dnf') classes.push('row-dnf');
+    else if (status === 'dns') classes.push('row-dns');
+    else if (status === 'dq') classes.push('row-dq');
+    else if (hasTouched) classes.push('row-touched');
+    return classes.join(' ');
+}
+
+function getCombinedAllCategoriesGroup() {
+    const combined = { active: [], not_started: [], dnf: [], dns: [], dq: [] };
+
+    Object.keys(latestBoard || {}).forEach(catName => {
+        const catData = latestBoard[catName] || {};
+        ['active', 'not_started', 'dnf', 'dns', 'dq'].forEach(key => {
+            (catData[key] || []).forEach(athlete => {
+                combined[key].push({
+                    ...athlete,
+                    category_name: catName
+                });
+            });
+        });
+    });
+
+    function timeToSeconds(timeStr) {
+        if (!timeStr || timeStr === '-') return 99999999;
+        const parts = String(timeStr).split(':').map(Number);
+        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+        if (parts.length === 2) return parts[0] * 60 + parts[1];
+        return parseFloat(timeStr) || 99999999;
+    }
+
+    // Sort active tier: lap_count DESC, elapsed_time ASC
+    combined.active.sort((a, b) => {
+        if (b.lap_count !== a.lap_count) {
+            return b.lap_count - a.lap_count;
+        }
+        return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+    });
+
+    // Assign overall rank 1..N for active tier
+    combined.active.forEach((e, idx) => {
+        e.category_position = idx + 1;
+    });
+
+    combined.not_started.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+    combined.dnf.sort((a, b) => (b.lap_count || 0) - (a.lap_count || 0));
+    combined.dns.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+    combined.dq.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    return combined;
 }
 
 function renderCategoryTable(category, groups) {
+    const isAllCategories = (category === '__all__');
     const allRows = [
         ...(groups?.active || []),
         ...(groups?.not_started || []),
@@ -204,6 +251,9 @@ function renderCategoryTable(category, groups) {
         ...(groups?.dns || []),
         ...(groups?.dq || [])
     ];
+
+    const categoryColHeader = isAllCategories ? '<th>Kategori</th>' : '';
+    const colspanCount = isAllCategories ? 12 : 11;
 
     let html = `<div class="category-group">
         <div class="data-table-wrap no-scroll">
@@ -215,6 +265,7 @@ function renderCategoryTable(category, groups) {
             <th>Soyad</th>
             <th>Lisans No</th>
             <th>Takım</th>
+            ${categoryColHeader}
             <th style="width:60px;">Tur</th>
             <th style="width:110px;" class="saga-yasla">Zaman</th>
             <th style="width:100px;" class="saga-yasla">Fark</th>
@@ -224,12 +275,14 @@ function renderCategoryTable(category, groups) {
         <tbody>`;
 
     if (allRows.length === 0) {
-        html += '<tr><td colspan="11" style="text-align:center;">Bu kategoride henüz sporcu yok.</td></tr>';
+        html += `<tr><td colspan="${colspanCount}" style="text-align:center;">Henüz gösterilecek sporcu yok.</td></tr>`;
     }
 
     allRows.forEach(e => {
         const touched = e.lap_count > 0 || ['dnf', 'dns', 'dq'].includes(e.status);
-        const rowClass = statusRowClass(e.status, touched);
+        const catNameForUnknown = e.category_name || category;
+        const isUnknown = e.is_unknown || e.first_name === 'Unknown' || e.last_name === 'Unknown' || catNameForUnknown === 'Unknown';
+        const rowClass = statusRowClass(e.status, touched, isUnknown);
         const isFinished = e.status === 'finished';
         const flagHtml = isFinished ? ' <span class="finish-flag" title="Bitirdi">🏁</span>' : '';
 
@@ -246,6 +299,8 @@ function renderCategoryTable(category, groups) {
             statusBadgeHtml = '<span class="status-pill status-active">Yarışta</span>';
         }
 
+        const categoryTdHtml = isAllCategories ? `<td>${e.category_name || '-'}</td>` : '';
+
         html += `<tr class="${rowClass}" data-athlete-id="${e.athlete_id}" data-bib="${e.bib_number}" data-full-name="${e.first_name} ${e.last_name}" data-lap-id="${e.latest_lap_id || ''}" oncontextmenu="return false;">
             <td>${e.category_position}</td>
             <td><strong>${e.bib_number}</strong>${flagHtml}</td>
@@ -253,6 +308,7 @@ function renderCategoryTable(category, groups) {
             <td>${e.last_name}</td>
             <td>${e.license_number || '-'}</td>
             <td>${e.team || '-'}</td>
+            ${categoryTdHtml}
             <td>${e.lap_count}</td>
             <td class="saga-yasla">${e.elapsed_time}</td>
             <td class="saga-yasla">${e.gap || '-'}</td>
@@ -263,6 +319,74 @@ function renderCategoryTable(category, groups) {
 
     html += '</tbody></table></div></div>';
     return html;
+}
+
+let hoveredCategoryTab = null;
+
+function getCategoryStats(catName) {
+    let allAthletes = [];
+    if (catName === '__all__') {
+        Object.keys(latestBoard || {}).forEach(k => {
+            const catData = latestBoard[k] || {};
+            allAthletes.push(
+                ...(catData.active || []),
+                ...(catData.not_started || []),
+                ...(catData.dnf || []),
+                ...(catData.dns || []),
+                ...(catData.dq || [])
+            );
+        });
+    } else {
+        const catData = latestBoard[catName] || {};
+        allAthletes = [
+            ...(catData.active || []),
+            ...(catData.not_started || []),
+            ...(catData.dnf || []),
+            ...(catData.dns || []),
+            ...(catData.dq || [])
+        ];
+    }
+
+    const total = allAthletes.length;
+    const finished = allAthletes.filter(a => ['finished', 'dnf', 'dns', 'dq'].includes(a.status)).length;
+    const missing = Math.max(0, total - finished);
+
+    return { total, finished, missing };
+}
+
+function updateCategoryTooltipContent(catName) {
+    const tooltipEl = document.getElementById('categoryTabTooltip');
+    if (!tooltipEl || !catName) return;
+
+    const stats = getCategoryStats(catName);
+    const titleEl = document.getElementById('tt-cat-name');
+    const totalEl = document.getElementById('tt-total');
+    const finishedEl = document.getElementById('tt-finished');
+    const missingEl = document.getElementById('tt-missing');
+
+    if (titleEl) titleEl.textContent = (catName === '__all__') ? 'Tüm Sporcular' : catName;
+    if (totalEl) totalEl.textContent = stats.total;
+    if (finishedEl) finishedEl.textContent = stats.finished;
+    if (missingEl) missingEl.textContent = stats.missing;
+}
+
+function positionTooltip(e) {
+    const tooltipEl = document.getElementById('categoryTabTooltip');
+    if (!tooltipEl) return;
+    const padding = 12;
+    let left = e.clientX + padding;
+    let top = e.clientY + padding;
+
+    const rect = tooltipEl.getBoundingClientRect();
+    if (left + rect.width > window.innerWidth - 10) {
+        left = e.clientX - rect.width - 10;
+    }
+    if (top + rect.height > window.innerHeight - 10) {
+        top = e.clientY - rect.height - 10;
+    }
+
+    tooltipEl.style.left = `${Math.max(10, left)}px`;
+    tooltipEl.style.top = `${Math.max(10, top)}px`;
 }
 
 function renderCategoryTabs(categoryNames) {
@@ -281,54 +405,62 @@ function renderCategoryTabs(categoryNames) {
     tabsBar.style.display = 'block';
     if (tabsActions) tabsActions.style.display = 'flex';
 
-    if (!activeCategoryTab || !categoryNames.includes(activeCategoryTab)) {
-        activeCategoryTab = categoryNames[0];
+    const allTabKeys = ['__all__', ...categoryNames];
+
+    if (!activeCategoryTab || !allTabKeys.includes(activeCategoryTab)) {
+        activeCategoryTab = '__all__';
         localStorage.setItem('race_active_category_tab', activeCategoryTab);
     }
 
-    let tabsHtml = '';
+    let tabsHtml = `<button type="button" class="category-tab ${activeCategoryTab === '__all__' ? 'active' : ''}" data-category="__all__">
+        <span class="tab-name">Tüm Sporcular</span>
+    </button>`;
+
     categoryNames.forEach(catName => {
-        const catData = latestBoard[catName] || {};
-        const allAthletes = [
-            ...(catData.active || []),
-            ...(catData.not_started || []),
-            ...(catData.dnf || []),
-            ...(catData.dns || []),
-            ...(catData.dq || [])
-        ];
-
-        const totalAthletes = allAthletes.length;
-        const finishedAthletes = allAthletes.filter(a => a.status === 'finished').length;
-
-        let badgeStr = `${totalAthletes}`;
-        if (finishedAthletes > 0) {
-            badgeStr = `${totalAthletes} • ${finishedAthletes} Bitirdi`;
-        }
-
         const isActive = catName === activeCategoryTab;
-
         tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${catName}">
             <span class="tab-name">${catName}</span>
-            <span class="tab-badge">${badgeStr}</span>
         </button>`;
     });
 
     tabsNav.innerHTML = tabsHtml;
 
+    const tooltipEl = document.getElementById('categoryTabTooltip');
+
     tabsNav.querySelectorAll('.category-tab').forEach(btn => {
+        const cat = btn.dataset.category;
         btn.addEventListener('click', (e) => {
             e.preventDefault();
-            const cat = btn.dataset.category;
             selectCategoryTab(cat);
+        });
+
+        btn.addEventListener('mouseenter', (e) => {
+            hoveredCategoryTab = cat;
+            updateCategoryTooltipContent(cat);
+            if (tooltipEl) tooltipEl.style.display = 'block';
+            positionTooltip(e);
+        });
+
+        btn.addEventListener('mousemove', (e) => {
+            positionTooltip(e);
+        });
+
+        btn.addEventListener('mouseleave', () => {
+            hoveredCategoryTab = null;
+            if (tooltipEl) tooltipEl.style.display = 'none';
         });
     });
 
-    const currentIndex = categoryNames.indexOf(activeCategoryTab);
+    if (hoveredCategoryTab && allTabKeys.includes(hoveredCategoryTab)) {
+        updateCategoryTooltipContent(hoveredCategoryTab);
+    }
+
+    const currentIndex = allTabKeys.indexOf(activeCategoryTab);
     const prevBtn = document.getElementById('btnPrevCategory');
     const nextBtn = document.getElementById('btnNextCategory');
 
     if (prevBtn) prevBtn.disabled = (currentIndex <= 0);
-    if (nextBtn) nextBtn.disabled = (currentIndex >= categoryNames.length - 1 || currentIndex === -1);
+    if (nextBtn) nextBtn.disabled = (currentIndex >= allTabKeys.length - 1 || currentIndex === -1);
 }
 
 function selectCategoryTab(catName) {
@@ -340,24 +472,25 @@ function selectCategoryTab(catName) {
     if (container) {
         container.classList.add('switching');
         setTimeout(() => {
-            renderDashboardView();
+            renderDashboardView(true);
             container.classList.remove('switching');
         }, 60);
     } else {
-        renderDashboardView();
+        renderDashboardView(true);
     }
 }
 
 function navigateCategory(direction) {
     const categoryNames = Object.keys(latestBoard || {});
-    if (categoryNames.length <= 1) return;
+    const allTabKeys = ['__all__', ...categoryNames];
+    if (allTabKeys.length <= 1) return;
 
-    let currentIndex = categoryNames.indexOf(activeCategoryTab);
+    let currentIndex = allTabKeys.indexOf(activeCategoryTab);
     if (currentIndex === -1) currentIndex = 0;
 
     const newIndex = currentIndex + direction;
-    if (newIndex >= 0 && newIndex < categoryNames.length) {
-        const nextCat = categoryNames[newIndex];
+    if (newIndex >= 0 && newIndex < allTabKeys.length) {
+        const nextCat = allTabKeys[newIndex];
         selectCategoryTab(nextCat);
 
         setTimeout(() => {
@@ -369,9 +502,32 @@ function navigateCategory(direction) {
     }
 }
 
-function renderDashboardView() {
+function renderDashboardView(resetScroll = false) {
     const container = document.getElementById('categoryBreakdownsContainer');
+    const tabsNav = document.getElementById('categoryTabsNav');
+    const appContentEl = document.querySelector('.app-content');
     const categoryNames = Object.keys(latestBoard || {});
+
+    let tableScrollTop = 0;
+    let tableScrollLeft = 0;
+    let tabsScrollLeft = 0;
+    let appContentScrollTop = 0;
+    let windowScrollX = window.scrollX || 0;
+    let windowScrollY = window.scrollY || 0;
+
+    if (!resetScroll) {
+        const tableWrap = container ? container.querySelector('.data-table-wrap') : null;
+        if (tableWrap) {
+            tableScrollTop = tableWrap.scrollTop;
+            tableScrollLeft = tableWrap.scrollLeft;
+        }
+        if (tabsNav) {
+            tabsScrollLeft = tabsNav.scrollLeft;
+        }
+        if (appContentEl) {
+            appContentScrollTop = appContentEl.scrollTop;
+        }
+    }
 
     if (categoryNames.length === 0) {
         if (container) container.innerHTML = '<p class="text-muted">Henüz kategori yok - Yarış Yöneticisi\'nden bir tane oluşturun.</p>';
@@ -382,7 +538,9 @@ function renderDashboardView() {
     renderCategoryTabs(categoryNames);
 
     if (container) {
-        if (latestBoard[activeCategoryTab]) {
+        if (activeCategoryTab === '__all__') {
+            container.innerHTML = renderCategoryTable('__all__', getCombinedAllCategoriesGroup());
+        } else if (latestBoard[activeCategoryTab]) {
             container.innerHTML = renderCategoryTable(activeCategoryTab, latestBoard[activeCategoryTab]);
         } else {
             container.innerHTML = '<p class="text-muted">Bu kategoride gösterilecek veri yok.</p>';
@@ -390,6 +548,32 @@ function renderDashboardView() {
     }
 
     attachContextMenuHandlers();
+
+    if (!resetScroll) {
+        const newTableWrap = container ? container.querySelector('.data-table-wrap') : null;
+        if (newTableWrap) {
+            newTableWrap.scrollTop = tableScrollTop;
+            newTableWrap.scrollLeft = tableScrollLeft;
+        }
+        if (tabsNav) {
+            tabsNav.scrollLeft = tabsScrollLeft;
+        }
+        if (appContentEl) {
+            appContentScrollTop = appContentScrollTop;
+        }
+        window.scrollTo(windowScrollX, windowScrollY);
+
+        requestAnimationFrame(() => {
+            const wrap = container ? container.querySelector('.data-table-wrap') : null;
+            if (wrap) {
+                wrap.scrollTop = tableScrollTop;
+                wrap.scrollLeft = tableScrollLeft;
+            }
+            if (tabsNav) tabsNav.scrollLeft = tabsScrollLeft;
+            if (appContentEl) appContentEl.scrollTop = appContentScrollTop;
+            window.scrollTo(windowScrollX, windowScrollY);
+        });
+    }
 }
 
 async function loadBoard() {

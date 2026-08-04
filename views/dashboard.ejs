@@ -21,18 +21,6 @@
         </div>
     </div>
 
-    <div class="section-header" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;">
-        <h2>Canlı Yarış Tablosu</h2>
-        <div class="category-tabs-actions" id="categoryTabsActions" style="display: none;">
-            <button id="btnPrevCategory" class="btn btn-sm btn-outline" title="Önceki Kategori (Ctrl + Sol Ok)">
-                <span class="icon">◀</span> Önceki
-            </button>
-            <button id="btnNextCategory" class="btn btn-sm btn-outline" title="Sonraki Kategori (Ctrl + Sağ Ok)">
-                Sonraki <span class="icon">▶</span>
-            </button>
-        </div>
-    </div>
-
     <!-- Horizontal Category Tabs Bar -->
     <div class="category-tabs-bar" id="categoryTabsBar" style="display: none;">
         <div class="category-tabs-wrapper" id="categoryTabsNav">
@@ -42,6 +30,16 @@
 
     <div id="categoryBreakdownsContainer" class="tab-content-area"></div>
 
+
+</div>
+
+<!-- Category Tab Live Summary Tooltip -->
+<div id="categoryTabTooltip" class="category-tooltip" style="display:none; position:fixed; z-index:9999; pointer-events:none;">
+    <div class="tooltip-title" id="tt-cat-name">Kategori Adı</div>
+    <div class="tooltip-divider"></div>
+    <div class="tooltip-row"><span>Toplam:</span> <strong id="tt-total">0</strong></div>
+    <div class="tooltip-row"><span>Bitiren:</span> <strong id="tt-finished">0</strong></div>
+    <div class="tooltip-row"><span>Kayıp:</span> <strong id="tt-missing">0</strong></div>
 </div>
 
 <!-- Modernized Start Race Dialog -->

@@ -79,26 +79,51 @@ async function pollStatus() {
 pollStatus();
 setInterval(pollStatus, 2000);
 
-// Status bar Zoom control initialization
+// Universal Status bar Zoom control initialization
 (function initZoomControls() {
-    const savedZoom = localStorage.getItem('app_zoom_level') || '100';
+    const slider = document.getElementById('appZoomRangeInput');
+    const btnOut = document.getElementById('btnAppZoomOut');
+    const btnIn = document.getElementById('btnAppZoomIn');
+    const display = document.getElementById('appZoomPercentDisplay');
 
-    function applyZoom(zoomVal) {
-        document.querySelectorAll('.btn-zoom').forEach(b => {
-            b.classList.toggle('active', b.dataset.zoom === zoomVal);
-        });
+    if (!slider) return;
+
+    let savedZoom = parseInt(localStorage.getItem('app_zoom_level') || localStorage.getItem('race_zoom_level'), 10);
+    if (isNaN(savedZoom) || savedZoom < 50 || savedZoom > 150) {
+        savedZoom = 100;
+    }
+
+    function applyZoom(val) {
+        val = Math.min(150, Math.max(50, val));
+        slider.value = val;
+        if (display) display.textContent = `${val}%`;
+
         const contentEl = document.querySelector('.app-content');
         if (contentEl) {
-            contentEl.style.zoom = `${zoomVal}%`;
+            contentEl.style.zoom = val / 100;
         }
-        localStorage.setItem('app_zoom_level', zoomVal);
+
+        localStorage.setItem('app_zoom_level', val);
+        localStorage.setItem('race_zoom_level', val);
+    }
+
+    slider.addEventListener('input', (e) => {
+        applyZoom(parseInt(e.target.value, 10));
+    });
+
+    if (btnOut) {
+        btnOut.addEventListener('click', () => {
+            const current = parseInt(slider.value, 10) || 100;
+            applyZoom(current - 5);
+        });
+    }
+
+    if (btnIn) {
+        btnIn.addEventListener('click', () => {
+            const current = parseInt(slider.value, 10) || 100;
+            applyZoom(current + 5);
+        });
     }
 
     applyZoom(savedZoom);
-
-    document.querySelectorAll('.btn-zoom').forEach(btn => {
-        btn.addEventListener('click', () => {
-            applyZoom(btn.dataset.zoom);
-        });
-    });
 })();

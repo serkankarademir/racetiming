@@ -58,14 +58,47 @@ function listProjects() {
     });
 }
 
-// Auto-open most recent project if available
-const availableProjects = listProjects();
-const recentProjects = getRecentProjects();
-if (recentProjects.length > 0 && availableProjects.includes(recentProjects[0])) {
-    activeProjectName = recentProjects[0];
-} else if (availableProjects.length > 0) {
-    activeProjectName = availableProjects[0];
+// Auto-open most recent project if available, or create a default one
+function ensureActiveProject() {
+    if (!activeProjectName) {
+        const availableProjects = listProjects();
+        const recentProjects = getRecentProjects();
+        if (recentProjects.length > 0 && availableProjects.includes(recentProjects[0])) {
+            activeProjectName = recentProjects[0];
+        } else if (availableProjects.length > 0) {
+            activeProjectName = availableProjects[0];
+        } else {
+            const defaultName = 'Yarış 1';
+            const config = {
+                name: defaultName,
+                race_type: 'MTB',
+                organizer: '',
+                city: '',
+                race_date: new Date().toISOString().split('T')[0],
+                description: 'Otomatik oluşturulan yarış',
+                is_lap_race: true,
+                official_left_title: 'Finiş Hakemi',
+                official_left_name: '',
+                official_right_title: 'Baş Hakem',
+                official_right_name: ''
+            };
+            saveProjectConfig(defaultName, config);
+            saveProjectData(defaultName, {
+                nextCategoryId: 1,
+                nextAthleteId: 1,
+                nextLapId: 1,
+                categories: [],
+                athletes: [],
+                laps: []
+            });
+            activeProjectName = defaultName;
+            addRecentProject(defaultName);
+        }
+    }
+    return activeProjectName;
 }
+
+ensureActiveProject();
 
 // --- Data Helpers per Project ---
 function getProjectDir(name) {
@@ -281,6 +314,7 @@ function getElapsedSecondsPrecise(state) {
 }
 
 function getClockState() {
+    ensureActiveProject();
     if (!activeProjectName) throw new Error('Açık bir yarış yok');
     const state = loadClockState(activeProjectName);
     const elapsedSeconds = getElapsedSecondsPrecise(state);
@@ -294,6 +328,7 @@ function getClockState() {
 }
 
 function getCurrentElapsedTimeStr() {
+    ensureActiveProject();
     if (!activeProjectName) throw new Error('Açık bir yarış yok');
     const state = loadClockState(activeProjectName);
     const cfg = loadProjectConfig(activeProjectName) || {};
@@ -334,7 +369,7 @@ function correctTime(rawTime, category, data) {
 
 // --- Require Active Project Middleware ---
 function requireActiveProject(req, res, next) {
-    if (!activeProjectName) {
+    if (!ensureActiveProject()) {
         return res.status(400).json({ error: 'Açık bir yarış yok. Önce bir yarış açın veya oluşturun.' });
     }
     next();
@@ -346,6 +381,7 @@ function requireActiveProject(req, res, next) {
 
 // --- Project API ---
 app.get('/api/project', (req, res) => {
+    ensureActiveProject();
     let active = null;
     if (activeProjectName) {
         const cfg = loadProjectConfig(activeProjectName) || { name: activeProjectName };
@@ -619,6 +655,7 @@ app.get('/api/athletes', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
     const search = (req.query.search || '').toLowerCase().trim();
     const categoryId = req.query.category_id ? Number(req.query.category_id) : null;
+    const teamParam = (req.query.team || '').toLowerCase().trim();
 
     let list = data.athletes.map(a => {
         const cat = data.categories.find(c => c.id === a.category_id);
@@ -627,12 +664,17 @@ app.get('/api/athletes', requireActiveProject, (req, res) => {
         return {
             ...a,
             category_name: cat ? cat.name : null,
-            has_activity: hasActivity
+            has_activity: hasActivity,
+            is_unknown: Boolean(a.is_unknown || a.first_name === 'Unknown' || (cat && cat.name === 'Unknown'))
         };
     });
 
     if (categoryId) {
         list = list.filter(a => a.category_id === categoryId);
+    }
+
+    if (teamParam) {
+        list = list.filter(a => (a.team || '').toLowerCase().trim() === teamParam);
     }
 
     if (search) {
@@ -854,15 +896,19 @@ app.get('/api/athletes/export', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryId = req.query.category_id ? Number(req.query.category_id) : null;
+    const teamParam = (req.query.team || '').trim();
     const format = (req.query.format || 'xlsx').toLowerCase();
 
     if (format === 'pdf') {
-        return generateStartListPDF(res, data, config, categoryId);
+        return generateStartListPDF(res, data, config, categoryId, teamParam);
     }
 
     let athletes = data.athletes;
     if (categoryId) {
         athletes = athletes.filter(a => a.category_id === categoryId);
+    }
+    if (teamParam) {
+        athletes = athletes.filter(a => (a.team || '').trim().toLowerCase() === teamParam.toLowerCase());
     }
 
     const rows = [
@@ -931,8 +977,50 @@ app.post('/api/timing/clock/stop', requireActiveProject, (req, res) => {
 
 function processLapRecord(bibNumber, suppliedRawTime, source = 'manual', penaltySeconds = 0, manualEntry = false) {
     const data = loadProjectData(activeProjectName);
-    const athlete = data.athletes.find(a => a.bib_number === bibNumber);
-    if (!athlete) return { notFound: true };
+    let athlete = data.athletes.find(a => a.bib_number === bibNumber);
+
+    if (!athlete) {
+        // Automatically create Unknown category if missing
+        let unknownCat = data.categories.find(c => c.name.toLowerCase() === 'unknown' || c.name.toLowerCase() === 'bilinmeyen');
+        if (!unknownCat) {
+            const nextCatId = data.nextCategoryId ? data.nextCategoryId++ : (data.categories.length > 0 ? Math.max(...data.categories.map(c => c.id)) + 1 : 1);
+            if (!data.nextCategoryId) data.nextCategoryId = nextCatId + 1;
+            const defaultLaps = data.categories.length > 0 ? (data.categories[0].laps || 1) : 1;
+            unknownCat = {
+                id: nextCatId,
+                name: 'Unknown',
+                sort_order: 9999,
+                laps: defaultLaps,
+                start_time: null,
+                start_interval: 0,
+                color: '#F46B52',
+                notes: 'Otomatik oluşturulan kategori / Auto-created',
+                lap_distance_km: 0,
+                loop_distance_km: 0,
+                total_distance_km: 0,
+                is_unknown: true
+            };
+            data.categories.push(unknownCat);
+        }
+
+        const nextAthId = data.athletes.length > 0 ? Math.max(...data.athletes.map(a => a.id)) + 1 : 1;
+        athlete = {
+            id: nextAthId,
+            bib_number: bibNumber,
+            first_name: 'Unknown',
+            last_name: 'Unknown',
+            category_id: unknownCat.id,
+            license_number: '',
+            team: '',
+            birth_year: null,
+            chip_number: '',
+            chip_id: '',
+            notes: 'Geçici Sporcu / Unknown Athlete',
+            status: 'registered',
+            is_unknown: true
+        };
+        data.athletes.push(athlete);
+    }
 
     const cfg = loadProjectConfig(activeProjectName) || {};
     const cat = data.categories.find(c => c.id === athlete.category_id);
@@ -1008,7 +1096,8 @@ function processLapRecord(bibNumber, suppliedRawTime, source = 'manual', penalty
         corrected_time: correctedTime,
         timestamp: timestamp,
         source: source,
-        finished: finished
+        finished: finished,
+        is_unknown: Boolean(athlete.is_unknown)
     };
 }
 
@@ -1025,8 +1114,14 @@ app.post('/api/record-lap', requireActiveProject, (req, res) => {
 app.post('/api/record-rfid', requireActiveProject, (req, res) => {
     const chipId = (req.body?.chip_id || '').trim();
     const data = loadProjectData(activeProjectName);
-    const athlete = data.athletes.find(a => a.chip_id === chipId);
-    if (!athlete) return res.status(404).json({ error: `'${chipId}' çipi hiçbir sporcuya atanmamış` });
+    let athlete = data.athletes.find(a => a.chip_id === chipId || String(a.bib_number) === chipId);
+
+    if (!athlete && !isNaN(Number(chipId)) && chipId !== '') {
+        const result = processLapRecord(Number(chipId), req.body?.elapsed_time, 'rfid');
+        if (result.rejected) return res.status(409).json({ error: result.message, rejected: true });
+        return res.json(result);
+    }
+    if (!athlete) return res.status(404).json({ error: `'${chipId}' çipi veya göğüs numarası bulunamadı` });
 
     const result = processLapRecord(athlete.bib_number, req.body?.elapsed_time, 'rfid');
     if (result.notFound) return res.status(404).json({ error: 'Sporcu bulunamadı' });
@@ -1154,7 +1249,8 @@ function computeAthleteCurrentState(data) {
             penalty_seconds: penaltySeconds,
             adjusted_seconds: adjustedSeconds,
             adjusted_time: adjustedTime,
-            latest_lap_id: latestLapId
+            latest_lap_id: latestLapId,
+            is_unknown: Boolean(athlete.is_unknown || athlete.first_name === 'Unknown' || categoryName === 'Unknown')
         };
     });
 }
@@ -1238,8 +1334,21 @@ app.get('/api/timing/board', requireActiveProject, (req, res) => {
         byCategory[e.category_name].push(e);
     });
 
+    const catOrderMap = {};
+    data.categories.forEach((cat, idx) => { catOrderMap[cat.name] = idx; });
+
+    const categoryNames = Object.keys(byCategory).sort((a, b) => {
+        const isAUnknown = a.toLowerCase() === 'unknown' || a.toLowerCase() === 'bilinmeyen';
+        const isBUnknown = b.toLowerCase() === 'unknown' || b.toLowerCase() === 'bilinmeyen';
+        if (isAUnknown && !isBUnknown) return 1;
+        if (!isAUnknown && isBUnknown) return -1;
+        const orderA = catOrderMap[a] !== undefined ? catOrderMap[a] : 999;
+        const orderB = catOrderMap[b] !== undefined ? catOrderMap[b] : 999;
+        return orderA - orderB;
+    });
+
     const board = {};
-    Object.keys(byCategory).forEach(catName => {
+    categoryNames.forEach(catName => {
         const ranked = applyResultsDisplayRules(rankGroup(byCategory[catName]));
         board[catName] = { active: [], not_started: [], dnf: [], dns: [], dq: [] };
 
@@ -1261,7 +1370,8 @@ app.get('/api/timing/board', requireActiveProject, (req, res) => {
                 gap: entry.gap || '-',
                 last_lap_time: entry.last_lap_time || '-',
                 category_position: entry.position,
-                latest_lap_id: entry.latest_lap_id
+                latest_lap_id: entry.latest_lap_id,
+                is_unknown: Boolean(entry.is_unknown)
             });
         });
     });
@@ -1386,12 +1496,16 @@ app.get('/api/results/export', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category;
+    const teamParam = (req.query.team || '').trim();
     const format = (req.query.format || 'xlsx').toLowerCase();
     const entries = computeAthleteCurrentState(data);
 
     let filtered = entries;
     if (categoryName) {
-        filtered = entries.filter(e => e.category_name === categoryName);
+        filtered = filtered.filter(e => e.category_name === categoryName);
+    }
+    if (teamParam) {
+        filtered = filtered.filter(e => (e.team || '').trim().toLowerCase() === teamParam.toLowerCase());
     }
     const ranked = applyResultsDisplayRules(rankGroup(filtered));
 
@@ -1456,7 +1570,8 @@ app.get('/api/logs', requireActiveProject, (req, res) => {
             source: l.source,
             penalty_seconds: l.penalty_seconds,
             manual_entry: Boolean(l.manual_entry),
-            removed: Boolean(l.removed)
+            removed: Boolean(l.removed),
+            is_unknown: athlete ? Boolean(athlete.is_unknown || athlete.first_name === 'Unknown' || (cat && cat.name === 'Unknown')) : false
         };
     });
 
@@ -1608,7 +1723,7 @@ app.get('/api/export-zip', (req, res) => {
         const zip = new AdmZip();
         const rootDir = __dirname;
         const filesToInclude = [
-            'server.js', 'package.json', 'README.md', 'metadata.json',
+            'server.js', 'package.json', 'README.md', 'metadata.json', 'pdfExport.js',
             'views', 'static', 'projects', 'instance'
         ];
 
