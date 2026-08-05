@@ -20,7 +20,7 @@
                 </div>
                 <div class="app-topbar-race" id="topbarRaceBadge">
                     <span class="icon" id="topbarRaceIcon"></span>
-                    <span id="topbarRaceName">Açık yarış yok</span>
+                    <span id="topbarRaceName"><%= (typeof appState !== 'undefined' && appState && appState.currentRaceName) ? appState.currentRaceName : (typeof activeProjectName !== 'undefined' && activeProjectName && activeProjectName !== 'No Active Race' && activeProjectName !== 'Aktif Yarış Yok' ? activeProjectName : 'Aktif Yarış Yok') %></span>
                 </div>
             </div>
 

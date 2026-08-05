@@ -1,8 +1,18 @@
 // dashboard.js - Race page timing & live board management
 
+window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
+var clientTZ = window.clientTZ;
+if (typeof document !== 'undefined') {
+    document.cookie = `app_timezone=${encodeURIComponent(clientTZ)}; path=/; max-age=31536000`;
+}
+
 async function api(path, options = {}) {
     const res = await fetch(path, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Timezone': clientTZ,
+            ...(options.headers || {})
+        },
         ...options,
     });
     const data = await res.json().catch(() => ({}));
@@ -112,6 +122,7 @@ async function confirmStartRace() {
         await api('/api/timing/clock/start', { method: 'POST', body: JSON.stringify(payload) });
         closeStartModal();
         refreshClock();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
     } catch (e) {
         await dialogs.alert(e.message);
     }
@@ -136,6 +147,7 @@ document.getElementById('stopBtn')?.addEventListener('click', async () => {
     if (!await dialogs.confirm('Yarış kronometresi durdurulsun mu? Start tekrar basılana kadar tur kayıtları bu zamanda donacak.')) return;
     await api('/api/timing/clock/stop', { method: 'POST' });
     refreshClock();
+    if (window.ApplicationState) await window.ApplicationState.refresh();
 });
 
 iconizeButton('startBtn', 'play');

@@ -1,11 +1,9 @@
-// statusbar.js - Shared chrome that every page includes via base.html:
-// populates the sidebar/topbar icons, highlights the active nav link, and
-// keeps the topbar race name + bottom status bar (athlete/category counts,
-// race clock running/stopped indicator) live via a short poll.
+// statusbar.js - Centralized Application State & UI Synchronization
+// Provides a unified ApplicationState single source of truth across all pages.
 
 function setIcon(elementId, iconName) {
     const el = document.getElementById(elementId);
-    if (el) el.innerHTML = ICONS[iconName] || '';
+    if (el && typeof ICONS !== 'undefined') el.innerHTML = ICONS[iconName] || '';
 }
 
 setIcon('sidebarBrandIcon', 'stopwatch');
@@ -16,68 +14,182 @@ setIcon('navIconLog', 'list');
 setIcon('navIconResults', 'trophy');
 setIcon('topbarRaceIcon', 'flag');
 
-// Always-visible computer clock in the topbar (spec item 18).
+// Always-running Live PC Computer Clock (Requirement 2)
 function tickPcClock() {
     const el = document.getElementById('topbarPcClock');
     if (!el) return;
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    try {
+        const clientTZ = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : null;
+        let timeStr = '';
+        if (clientTZ) {
+            const now = new Date();
+            timeStr = now.toLocaleTimeString('en-GB', { timeZone: clientTZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        } else {
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        }
+        el.textContent = timeStr;
+    } catch (e) {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    }
 }
-tickPcClock();
-setInterval(tickPcClock, 1000);
 
-// Highlight the current page's sidebar link.
+tickPcClock();
+if (!window._pcClockInterval) {
+    window._pcClockInterval = setInterval(tickPcClock, 1000);
+}
+
+// Highlight the current page's sidebar link
 (function highlightActiveNav() {
     const path = window.location.pathname;
     document.querySelectorAll('.sidebar-link').forEach((link) => {
-        if (link.dataset.path === path) link.classList.add('active');
+        if (link.dataset.path === path || (path === '/' && link.dataset.path === '/dashboard')) {
+            link.classList.add('active');
+        }
     });
 })();
 
-async function pollStatus() {
-    try {
-        const res = await fetch('/api/project');
-        const data = await res.json();
-
-        const nameEl = document.getElementById('topbarRaceName');
-        const athleteCountEl = document.getElementById('statusAthleteCount');
-        const categoryCountEl = document.getElementById('statusCategoryCount');
-
-        if (data.active) {
-            nameEl.textContent = data.active.name;
-
-            const [athletesRes, categoriesRes] = await Promise.all([
-                fetch('/api/athletes').then(r => r.ok ? r.json() : []),
-                fetch('/api/categories').then(r => r.ok ? r.json() : []),
-            ]);
-            athleteCountEl.textContent = `Sporcu: ${athletesRes.length}`;
-            categoryCountEl.textContent = `Kategori: ${categoriesRes.length}`;
-
-            const clockRes = await fetch('/api/timing/clock');
-            if (clockRes.ok) {
-                const clock = await clockRes.json();
-                const dot = document.getElementById('statusClockDot');
-                const text = document.getElementById('statusClockText');
-                const time = document.getElementById('statusClockTime');
-
-                dot.className = 'statusbar-dot ' + (clock.running ? 'running' : 'stopped');
-                text.textContent = clock.running ? 'Kronometre çalışıyor' : 'Kronometre durduruldu';
-                time.textContent = clock.elapsed_time;
-            }
-        } else {
-            nameEl.textContent = 'Açık yarış yok';
-            athleteCountEl.textContent = 'Sporcu: -';
-            categoryCountEl.textContent = 'Kategori: -';
-            document.getElementById('statusClockDot').className = 'statusbar-dot';
-            document.getElementById('statusClockText').textContent = 'Açık yarış yok';
-            document.getElementById('statusClockTime').textContent = '';
-        }
-    } catch (e) { /* ignore - transient */ }
+window.clientTZ = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC';
+var clientTZ = window.clientTZ;
+if (typeof document !== 'undefined') {
+    document.cookie = `app_timezone=${encodeURIComponent(clientTZ)}; path=/; max-age=31536000`;
 }
 
-pollStatus();
-setInterval(pollStatus, 2000);
+const STATUS_BAR_TRANSLATIONS = {
+    'Ready': 'Hazır',
+    'Loading...': 'Yükleniyor...',
+    'Saving...': 'Kaydediliyor...',
+    'Saved': 'Kaydedildi',
+    'Race Saved': 'Yarış Kaydedildi',
+    'Race Loaded': 'Yarış Açıldı',
+    'Creating Race...': 'Yarış Oluşturuluyor...',
+    'Race Created': 'Yarış Oluşturuldu',
+    'No Active Race': 'Aktif Yarış Yok',
+    'Active Race': 'Aktif Yarış',
+    'Stopwatch Running': 'Kronometre Çalışıyor',
+    'Stopwatch Stopped': 'Kronometre Durduruldu',
+    'Stopwatch Paused': 'Kronometre Duraklatıldı',
+    'Race Started': 'Yarış Başlatıldı',
+    'Race Finished': 'Yarış Tamamlandı',
+    'Connected': 'Bağlandı',
+    'Disconnected': 'Bağlantı Kesildi',
+    'Online': 'Çevrimiçi',
+    'Offline': 'Çevrimdışı',
+    'Synchronizing...': 'Senkronize Ediliyor...',
+    'Synchronization Complete': 'Senkronizasyon Tamamlandı',
+    'Import Complete': 'İçe Aktarma Tamamlandı',
+    'Export Complete': 'Dışa Aktarma Tamamlandı',
+    'Total Athletes': 'Toplam Sporcu',
+    'Categories': 'Kategori',
+    'Selected Athlete': 'Seçili Sporcu',
+    'Unknown Athlete': 'Bilinmeyen Sporcu',
+    'Time Zone': 'Saat Dilimi'
+};
+
+function translateStatusText(text) {
+    if (!text) return text;
+    return STATUS_BAR_TRANSLATIONS[text] || text;
+}
+
+window.translateStatusText = translateStatusText;
+
+// Centralized ApplicationState (Requirement 6 & 7)
+const ApplicationState = {
+    state: {
+        activeRace: null,
+        currentRaceName: 'Aktif Yarış Yok',
+        stopwatchState: {
+            statusText: 'Kronometre Durduruldu',
+            running: false,
+            paused: false,
+            finished: false,
+            elapsed_seconds: 0,
+            elapsed_time: ''
+        },
+        raceRunning: false,
+        raceStartTime: null,
+        totalAthletes: 0,
+        totalCategories: 0,
+        timeZone: clientTZ
+    },
+    listeners: [],
+
+    onChange(fn) {
+        if (typeof fn === 'function') {
+            this.listeners.push(fn);
+        }
+    },
+
+    notify() {
+        this.listeners.forEach(fn => {
+            try { fn(this.state); } catch (e) { console.error('State listener error:', e); }
+        });
+    },
+
+    async refresh() {
+        try {
+            const res = await fetch('/api/state', { headers: { 'X-Timezone': clientTZ } });
+            if (res.ok) {
+                const data = await res.json();
+                this.state = data;
+                this.updateUI();
+                this.notify();
+            }
+        } catch (e) {
+            /* ignore transient network issues */
+        }
+        return this.state;
+    },
+
+    updateUI() {
+        const data = this.state;
+
+        // 1. Header Active Race Name
+        const nameEl = document.getElementById('topbarRaceName');
+        if (nameEl) {
+            let raceName = data.currentRaceName || (data.activeRace ? data.activeRace.name : 'Aktif Yarış Yok');
+            if (raceName === 'No Active Race') raceName = 'Aktif Yarış Yok';
+            nameEl.textContent = raceName;
+        }
+
+        // 2. Status Bar: Total Athletes & Categories
+        const athleteCountEl = document.getElementById('statusAthleteCount');
+        if (athleteCountEl) {
+            athleteCountEl.textContent = `Toplam Sporcu: ${data.totalAthletes || 0}`;
+        }
+
+        const categoryCountEl = document.getElementById('statusCategoryCount');
+        if (categoryCountEl) {
+            categoryCountEl.textContent = `Kategori: ${data.totalCategories || 0}`;
+        }
+
+        // 3. Status Bar: Stopwatch State
+        const dot = document.getElementById('statusClockDot');
+        const text = document.getElementById('statusClockText');
+
+        if (dot) {
+            dot.className = 'statusbar-dot ' + (data.raceRunning ? 'running' : 'stopped');
+        }
+        if (text) {
+            let statusStr = (data.stopwatchState && data.stopwatchState.statusText) 
+                ? data.stopwatchState.statusText 
+                : (data.raceRunning ? 'Kronometre Çalışıyor' : 'Kronometre Durduruldu');
+            statusStr = translateStatusText(statusStr);
+            text.textContent = statusStr;
+        }
+    }
+};
+
+window.ApplicationState = ApplicationState;
+
+// Initial state fetch & polling loop
+ApplicationState.refresh();
+if (!window._appStateInterval) {
+    window._appStateInterval = setInterval(() => ApplicationState.refresh(), 1000);
+}
 
 // Universal Status bar Zoom control initialization
 (function initZoomControls() {

@@ -4,9 +4,19 @@ let logRows = [];
 let logTable, athleteLogTable;
 let currentAthlete = null;
 
+window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
+var clientTZ = window.clientTZ;
+if (typeof document !== 'undefined') {
+    document.cookie = `app_timezone=${encodeURIComponent(clientTZ)}; path=/; max-age=31536000`;
+}
+
 async function api(path, options = {}) {
     const res = await fetch(path, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Timezone': clientTZ,
+            ...(options.headers || {})
+        },
         ...options
     });
     const data = await res.json().catch(() => ({}));

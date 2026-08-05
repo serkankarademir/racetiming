@@ -17,10 +17,18 @@ export class TimeService {
     }
 
     /**
-     * Set explicit timezone (for testing or future user setting override).
+     * Set explicit timezone (for testing or client request context).
      */
     static setTimeZone(tz) {
-        this._timeZone = tz;
+        if (tz && typeof tz === 'string') {
+            try {
+                // Verify valid timezone
+                Intl.DateTimeFormat(undefined, { timeZone: tz });
+                this._timeZone = tz;
+            } catch (e) {
+                // Invalid timezone string, retain existing
+            }
+        }
     }
 
     /**
@@ -39,10 +47,70 @@ export class TimeService {
     }
 
     /**
+     * Parses various date inputs safely into a JS Date.
+     */
+    static parseDateInput(dateInput) {
+        if (!dateInput) return this.now();
+        if (dateInput instanceof Date) return dateInput;
+        if (typeof dateInput === 'number') return new Date(dateInput);
+
+        if (typeof dateInput === 'string') {
+            const str = dateInput.trim();
+            if (!str) return this.now();
+
+            const parts = str.split(/\s+/);
+            if (parts.length >= 3) {
+                const dateStr = parts[0];
+                const timeStr = parts[1];
+                const tzName = parts[2];
+
+                if (tzName === 'UTC' || tzName === 'GMT' || tzName === 'Z') {
+                    const dt = new Date(`${dateStr}T${timeStr}Z`);
+                    if (!isNaN(dt.getTime())) return dt;
+                } else if (tzName.includes('/')) {
+                    try {
+                        const [y, m, d] = dateStr.split('-').map(Number);
+                        const [h, min, sec] = timeStr.split(':').map(Number);
+                        const testDt = new Date(Date.UTC(y, m - 1, d, h, min, sec || 0));
+                        const formatter = new Intl.DateTimeFormat('en-US', {
+                            timeZone: tzName,
+                            timeZoneName: 'longOffset',
+                            hour12: false
+                        });
+                        const tzPart = formatter.formatToParts(testDt).find(p => p.type === 'timeZoneName')?.value;
+                        let offsetStr = 'Z';
+                        if (tzPart && tzPart !== 'GMT' && tzPart !== 'UTC') {
+                            const match = tzPart.match(/GMT([+-]\d{1,2})(?::(\d{2}))?/);
+                            if (match) {
+                                const sign = match[1][0];
+                                const hours = Math.abs(parseInt(match[1], 10)).toString().padStart(2, '0');
+                                const mins = (match[2] || '00').padStart(2, '0');
+                                offsetStr = `${sign}${hours}:${mins}`;
+                            }
+                        }
+                        const isoStr = `${dateStr}T${timeStr}${offsetStr}`;
+                        const dt = new Date(isoStr);
+                        if (!isNaN(dt.getTime())) return dt;
+                    } catch (e) {}
+                }
+            } else if (parts.length === 2 && parts[0].includes('-') && parts[1].includes(':')) {
+                const isoStr = `${parts[0]}T${parts[1]}`;
+                const dt = new Date(isoStr);
+                if (!isNaN(dt.getTime())) return dt;
+            }
+
+            const directDt = new Date(str);
+            if (!isNaN(directDt.getTime())) return directDt;
+        }
+
+        return this.now();
+    }
+
+    /**
      * Helper to get "+HH:MM" or "-HH:MM" offset for a given timezone and date.
      */
-    static getTimeZoneOffsetString(date = null, tz = null) {
-        const d = date ? new Date(date) : this.now();
+    static getTimeZoneOffsetString(dateInput = null, tz = null) {
+        const d = this.parseDateInput(dateInput);
         const timeZone = tz || this.getTimeZone();
 
         try {
@@ -84,7 +152,7 @@ export class TimeService {
      * Example: 2026-08-04T14:32:15.123+03:00
      */
     static formatISO(dateInput = null) {
-        const d = dateInput ? new Date(dateInput) : this.now();
+        const d = this.parseDateInput(dateInput);
         const tz = this.getTimeZone();
         
         const formatter = new Intl.DateTimeFormat('en-CA', {
@@ -120,7 +188,7 @@ export class TimeService {
      * Example: "2026-08-04 14:32:15 Europe/Istanbul"
      */
     static formatLogTimestamp(dateInput = null) {
-        const d = dateInput ? new Date(dateInput) : this.now();
+        const d = this.parseDateInput(dateInput);
         const tz = this.getTimeZone();
         const dateStr = this.formatDateTimeStr(d);
         return `${dateStr} ${tz}`;
@@ -130,7 +198,7 @@ export class TimeService {
      * Formats date to YYYY-MM-DD HH:mm:ss in local system timezone.
      */
     static formatDateTimeStr(dateInput = null) {
-        const d = dateInput ? new Date(dateInput) : this.now();
+        const d = this.parseDateInput(dateInput);
         const tz = this.getTimeZone();
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone: tz,
@@ -153,7 +221,7 @@ export class TimeService {
      * Formats date to YYYY-MM-DD in local system timezone.
      */
     static formatDateStr(dateInput = null) {
-        const d = dateInput ? new Date(dateInput) : this.now();
+        const d = this.parseDateInput(dateInput);
         const tz = this.getTimeZone();
         const formatter = new Intl.DateTimeFormat('en-CA', {
             timeZone: tz,
@@ -170,7 +238,7 @@ export class TimeService {
      * Formats date to HH:mm:ss in local system timezone.
      */
     static formatTimeStr(dateInput = null, includeSeconds = true) {
-        const d = dateInput ? new Date(dateInput) : this.now();
+        const d = this.parseDateInput(dateInput);
         const tz = this.getTimeZone();
         const opts = {
             timeZone: tz,
@@ -192,7 +260,7 @@ export class TimeService {
         if (!customTimeString) return this.now();
 
         const tz = this.getTimeZone();
-        const ref = referenceDate ? new Date(referenceDate) : this.now();
+        const ref = referenceDate ? this.parseDateInput(referenceDate) : this.now();
 
         const parts = String(customTimeString).trim().split(':').map(Number);
         const h = parts[0] || 0;
@@ -253,7 +321,7 @@ export class TimeService {
                 const secs = (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
                 return secs * 1000;
             }
-            const dt = new Date(val);
+            const dt = this.parseDateInput(val);
             if (!isNaN(dt.getTime())) return dt.getTime();
         }
         return null;

@@ -2,10 +2,9 @@
 
             <footer class="app-statusbar">
                 <div class="statusbar-info">
-                    <span><span class="statusbar-dot" id="statusClockDot"></span><span id="statusClockText">Kronometre durduruldu</span></span>
-                    <span id="statusAthleteCount">Sporcu: -</span>
-                    <span id="statusCategoryCount">Kategori: -</span>
-                    <span id="statusClockTime" style="font-family: var(--font-mono); font-weight: 600;"></span>
+                    <span><span class="statusbar-dot <%= (typeof appState !== 'undefined' && appState && appState.raceRunning) ? 'running' : 'stopped' %>" id="statusClockDot"></span><span id="statusClockText"><%= (typeof appState !== 'undefined' && appState && appState.stopwatchState) ? appState.stopwatchState.statusText : 'Kronometre Durduruldu' %></span></span>
+                    <span id="statusAthleteCount">Toplam Sporcu: <%= (typeof appState !== 'undefined' && appState) ? appState.totalAthletes : 0 %></span>
+                    <span id="statusCategoryCount">Kategori: <%= (typeof appState !== 'undefined' && appState) ? appState.totalCategories : 0 %></span>
                 </div>
                 <div class="statusbar-zoom" id="appZoomWidget">
                     <button type="button" class="zoom-btn" id="btnAppZoomOut" title="Küçült (-5%)">-</button>

@@ -14,9 +14,19 @@ const filterState = {
     team: ''         // team name as string, '' for all
 };
 
+window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
+var clientTZ = window.clientTZ;
+if (typeof document !== 'undefined') {
+    document.cookie = `app_timezone=${encodeURIComponent(clientTZ)}; path=/; max-age=31536000`;
+}
+
 async function api(path, options = {}) {
     const res = await fetch(path, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Timezone': clientTZ,
+            ...(options.headers || {})
+        },
         ...options,
     });
     const data = await res.json().catch(() => ({}));
@@ -298,6 +308,7 @@ async function deleteAthlete(id) {
     if (!await dialogs.confirm('Bu sporcu silinsin mi?')) return;
     await api(`/api/athletes/${id}`, { method: 'DELETE' });
     await fetchAllAthletes();
+    if (window.ApplicationState) await window.ApplicationState.refresh();
 }
 
 function openAthleteModal(title = 'Yeni Sporcu Ekle') {
@@ -367,6 +378,7 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
         }
         closeAthleteModal();
         await fetchAllAthletes();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
     } catch (err) {
         if (messageEl) {
             messageEl.style.color = '#dc2626';
@@ -410,6 +422,7 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
                 (data.errors.length ? ` ${data.errors.length} satırda hata var: ${data.errors.join('; ')}` : '');
         }
         await fetchAllAthletes();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
     } catch (err) {
         if (messageEl) {
             messageEl.style.color = '#dc2626';

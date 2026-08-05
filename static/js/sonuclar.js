@@ -1,6 +1,8 @@
 // sonuclar.js - Results page with Permanent Single State Filter Architecture
 
 let isLapRace = true;
+let activeProjectConfig = null;
+let activeCategories = [];
 
 // Single Source of Truth for Results Filter State
 const resultsFilterState = {
@@ -9,15 +11,32 @@ const resultsFilterState = {
     team: ''              // Team name (or '' for all)
 };
 
-async function api(path) {
-    const res = await fetch(path);
+window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
+var clientTZ = window.clientTZ;
+if (typeof document !== 'undefined') {
+    document.cookie = `app_timezone=${encodeURIComponent(clientTZ)}; path=/; max-age=31536000`;
+}
+
+async function api(path, options = {}) {
+    const res = await fetch(path, {
+        headers: {
+            'X-Timezone': clientTZ,
+            ...(options.headers || {})
+        },
+        ...options
+    });
     if (!res.ok) return null;
     return res.json();
 }
 
 async function loadRaceType() {
-    const data = await api('/api/project');
-    if (data && data.active) isLapRace = data.active.is_lap_race !== false;
+    const projectData = await api('/api/project');
+    if (projectData && projectData.active) {
+        activeProjectConfig = projectData.active;
+        isLapRace = activeProjectConfig.is_lap_race !== false;
+    }
+    const cats = await api('/api/categories');
+    if (cats) activeCategories = cats;
 }
 
 function statusBadge(status) {
@@ -31,9 +50,61 @@ function lapsHeader() {
     return isLapRace ? '<th>Tur</th>' : '';
 }
 
+function renderResultsHeaderBox(categoryObj, rawRows) {
+    const dateStr = activeProjectConfig?.race_date || '-';
+    const timeStr = categoryObj?.start_time || '--:--:--';
+
+    let distStr = '-';
+    if (categoryObj && categoryObj.total_distance_km) {
+        distStr = `${parseFloat(categoryObj.total_distance_km).toFixed(2)} km`;
+    } else if (activeCategories && activeCategories.length > 0) {
+        const dists = activeCategories.map(c => parseFloat(c.total_distance_km || 0)).filter(d => d > 0);
+        if (dists.length > 0) {
+            const min = Math.min(...dists);
+            const max = Math.max(...dists);
+            distStr = min === max ? `${min.toFixed(2)} km` : `${min.toFixed(2)} - ${max.toFixed(2)} km`;
+        }
+    }
+
+    // Calculate winner avg speed
+    const winner = (rawRows || []).find(r => r.status === 'finished' && r.adjusted_seconds > 0);
+    let winnerSpeedStr = '-';
+    if (winner && winner.adjusted_seconds > 0) {
+        let winDist = winner.completed_distance_km || winner.category_total_distance_km || 0;
+        if (!winDist && categoryObj && categoryObj.total_distance_km) {
+            winDist = categoryObj.total_distance_km;
+        }
+        if (winDist > 0) {
+            const spd = winDist / (winner.adjusted_seconds / 3600);
+            winnerSpeedStr = `${spd.toFixed(2)} km/h`;
+        }
+    }
+
+    const lapsStr = isLapRace ? (categoryObj?.number_of_laps || categoryObj?.laps || '-') : null;
+
+    let html = `<div class="results-header-info" style="display:flex; flex-wrap:wrap; gap:16px 24px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px 18px; margin-bottom:16px; font-size:14px; color:#1e293b; align-items:center;">`;
+    html += `<div><span style="color:#64748b; font-weight:500;">Tarih:</span> <strong>${dateStr}</strong></div>`;
+    html += `<div><span style="color:#64748b; font-weight:500;">Saat:</span> <strong>${timeStr}</strong></div>`;
+    html += `<div><span style="color:#64748b; font-weight:500;">Mesafe:</span> <strong>${distStr}</strong></div>`;
+    if (isLapRace) {
+        html += `<div><span style="color:#64748b; font-weight:500;">Tur Sayısı:</span> <strong>${lapsStr}</strong></div>`;
+    }
+    html += `<div><span style="color:#64748b; font-weight:500;">Ort. Hız:</span> <strong style="color:#2563eb;">${(winnerSpeedStr && winnerSpeedStr !== '-') ? winnerSpeedStr : '—'}</strong></div>`;
+    html += `</div>`;
+
+    return html;
+}
+
 function syncResultsUI() {
     const viewSelect = document.getElementById('view-select');
-    if (viewSelect) viewSelect.value = resultsFilterState.viewMode;
+    if (viewSelect) {
+        viewSelect.value = resultsFilterState.viewMode;
+        // Hide fastest laps option if non-lap race
+        const fastestOpt = viewSelect.querySelector('option[value="fastest"]');
+        if (fastestOpt) {
+            fastestOpt.style.display = isLapRace ? '' : 'none';
+        }
+    }
 
     const catSelect = document.getElementById('results-filter-category');
     if (catSelect) catSelect.value = resultsFilterState.categoryName;
@@ -150,7 +221,9 @@ function filterRows(rows) {
 
 function renderOverallTable(data) {
     const rows = filterRows(data);
-    let html = `<table class="tablo"><thead><tr>
+    let html = renderResultsHeaderBox(null, rows);
+
+    html += `<table class="tablo"><thead><tr>
         <th>Sıra</th><th>Numara</th><th>Ad</th><th>Soyad</th><th>Lisans</th><th>Takım</th>
         <th>Doğum Yılı</th><th>Kategori</th>${lapsHeader()}<th style="text-align:right;">Süre</th><th style="text-align:right;">Fark</th>
     </tr></thead><tbody>`;
@@ -212,8 +285,11 @@ function renderOverallTable(data) {
 
 function renderSingleCategoryTable(categoryName, rawRows, counts) {
     const rows = filterRows(rawRows);
+    const categoryObj = activeCategories.find(c => c.name.toLowerCase() === categoryName.toLowerCase());
 
-    let html = `<table class="tablo"><thead><tr>
+    let html = renderResultsHeaderBox(categoryObj, rows);
+
+    html += `<table class="tablo"><thead><tr>
         <th>Sıra</th><th>Numara</th><th>Ad</th><th>Soyad</th><th>Lisans</th><th>Takım</th>
         <th>Doğum Yılı</th>${lapsHeader()}<th style="text-align:right;">Süre</th><th style="text-align:right;">Fark</th>
     </tr></thead><tbody>`;

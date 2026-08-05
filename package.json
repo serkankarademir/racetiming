@@ -2,11 +2,46 @@
   "name": "yarisprojesi",
   "version": "1.0.0",
   "type": "module",
+  "main": "electron-main.js",
   "scripts": {
     "dev": "tsx watch server.js",
     "build": "echo 'No build step required'",
     "lint": "node -c server.js",
-    "start": "tsx server.js"
+    "start": "tsx server.js",
+    "electron": "electron .",
+    "dist": "electron-builder --win",
+    "dist:dir": "electron-builder --win --dir"
+  },
+  "build": {
+    "appId": "com.yarisprojesi.app",
+    "productName": "YarisProjesi",
+    "directories": {
+      "output": "dist-win"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Yarış Projesi"
+    },
+    "files": [
+      "server.js",
+      "electron-main.js",
+      "pdfExport.js",
+      "timeService.js",
+      "package.json",
+      "views/**/*",
+      "static/**/*",
+      "projects/**/*",
+      "instance/**/*"
+    ]
   },
   "dependencies": {
     "adm-zip": "^0.6.0",
@@ -17,6 +52,8 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "electron": "^43.3.0",
+    "electron-builder": "^26.15.3",
     "tsx": "^4.19.0"
   }
 }
