@@ -51,47 +51,11 @@ function lapsHeader() {
 }
 
 function renderResultsHeaderBox(categoryObj, rawRows) {
-    const dateStr = activeProjectConfig?.race_date || '-';
-    const timeStr = categoryObj?.start_time || '--:--:--';
-
-    let distStr = '-';
-    if (categoryObj && categoryObj.total_distance_km) {
-        distStr = `${parseFloat(categoryObj.total_distance_km).toFixed(2)} km`;
-    } else if (activeCategories && activeCategories.length > 0) {
-        const dists = activeCategories.map(c => parseFloat(c.total_distance_km || 0)).filter(d => d > 0);
-        if (dists.length > 0) {
-            const min = Math.min(...dists);
-            const max = Math.max(...dists);
-            distStr = min === max ? `${min.toFixed(2)} km` : `${min.toFixed(2)} - ${max.toFixed(2)} km`;
-        }
-    }
-
-    // Calculate winner avg speed
-    const winner = (rawRows || []).find(r => r.status === 'finished' && r.adjusted_seconds > 0);
-    let winnerSpeedStr = '-';
-    if (winner && winner.adjusted_seconds > 0) {
-        let winDist = winner.completed_distance_km || winner.category_total_distance_km || 0;
-        if (!winDist && categoryObj && categoryObj.total_distance_km) {
-            winDist = categoryObj.total_distance_km;
-        }
-        if (winDist > 0) {
-            const spd = winDist / (winner.adjusted_seconds / 3600);
-            winnerSpeedStr = `${spd.toFixed(2)} km/h`;
-        }
-    }
-
-    const lapsStr = isLapRace ? (categoryObj?.number_of_laps || categoryObj?.laps || '-') : null;
-
+    if (!isLapRace) return '';
+    const lapsStr = categoryObj?.number_of_laps || categoryObj?.laps || '-';
     let html = `<div class="results-header-info" style="display:flex; flex-wrap:wrap; gap:16px 24px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px 18px; margin-bottom:16px; font-size:14px; color:#1e293b; align-items:center;">`;
-    html += `<div><span style="color:#64748b; font-weight:500;">Tarih:</span> <strong>${dateStr}</strong></div>`;
-    html += `<div><span style="color:#64748b; font-weight:500;">Saat:</span> <strong>${timeStr}</strong></div>`;
-    html += `<div><span style="color:#64748b; font-weight:500;">Mesafe:</span> <strong>${distStr}</strong></div>`;
-    if (isLapRace) {
-        html += `<div><span style="color:#64748b; font-weight:500;">Tur Sayısı:</span> <strong>${lapsStr}</strong></div>`;
-    }
-    html += `<div><span style="color:#64748b; font-weight:500;">Ort. Hız:</span> <strong style="color:#2563eb;">${(winnerSpeedStr && winnerSpeedStr !== '-') ? winnerSpeedStr : '—'}</strong></div>`;
+    html += `<div><span style="color:#64748b; font-weight:500;">Tur Sayısı:</span> <strong>${lapsStr}</strong></div>`;
     html += `</div>`;
-
     return html;
 }
 
@@ -157,7 +121,11 @@ function updateCategoryTabsNav(categories) {
     if (!wrapper) return;
 
     const sortedCategories = Array.from(new Set(categories)).filter(Boolean);
-    const currentJson = JSON.stringify(sortedCategories);
+    const tabsWithColors = sortedCategories.map(catName => {
+        const catObj = (activeCategories || []).find(c => c.name === catName);
+        return { name: catName, color: catObj?.color || '#4f46e5' };
+    });
+    const currentJson = JSON.stringify(tabsWithColors);
 
     if (currentJson !== lastTabsJson) {
         lastTabsJson = currentJson;
@@ -166,10 +134,12 @@ function updateCategoryTabsNav(categories) {
             <span class="tab-name">Genel Sıralama</span>
         </button>`;
 
-        sortedCategories.forEach(catName => {
-            const isActive = catName === resultsFilterState.categoryName;
-            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${catName}">
-                <span class="tab-name">${catName}</span>
+        tabsWithColors.forEach(item => {
+            const isActive = item.name === resultsFilterState.categoryName;
+            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${item.color};"></span>`;
+            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${item.name}">
+                <span class="tab-name">${item.name}</span>
+                ${colorBarHtml}
             </button>`;
         });
 
@@ -223,13 +193,37 @@ function renderOverallTable(data) {
     const rows = filterRows(data);
     let html = renderResultsHeaderBox(null, rows);
 
-    html += `<table class="tablo"><thead><tr>
-        <th>Sıra</th><th>Numara</th><th>Ad</th><th>Soyad</th><th>Lisans</th><th>Takım</th>
-        <th>Doğum Yılı</th><th>Kategori</th>${lapsHeader()}<th style="text-align:right;">Süre</th><th style="text-align:right;">Fark</th>
-    </tr></thead><tbody>`;
+    const layout = window.ColumnManager ? window.ColumnManager.getLayout('results') : [];
+    const visibleCols = layout.filter(col => col.visible !== false);
+
+    const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+
+    html += `<table class="data-table">
+    <colgroup>`;
+
+    visibleCols.forEach(col => {
+        html += `<col data-key="${col.key}" style="width:${col.width}px;">`;
+    });
+    html += `<col class="col-settings" style="width:40px;"></colgroup><thead><tr>`;
+
+    visibleCols.forEach(col => {
+        const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+        html += `<th data-key="${col.key}" style="width:${col.width}px;" class="${alignClass}" draggable="true">
+            <span class="th-label">${col.label}</span>
+            <span class="col-resizer" data-key="${col.key}"></span>
+        </th>`;
+    });
+
+    html += `<th class="th-col-settings col-center" style="width:40px;">
+        <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle">${slidersSvg}</button>
+    </th>`;
+
+    html += `</tr></thead><tbody>`;
+
+    const colspanCount = visibleCols.length + 1;
 
     if (!rows || rows.length === 0) {
-        html += `<tr><td colspan="${isLapRace ? 11 : 10}" style="text-align:center;">Sonuç bulunamadı.</td></tr>`;
+        html += `<tr><td colspan="${colspanCount}" class="col-center">Sonuç bulunamadı.</td></tr>`;
     } else {
         let startersCount = 0;
         let finishersCount = 0;
@@ -253,19 +247,72 @@ function renderOverallTable(data) {
             const gapDisplay = isNonFinisher ? '-' : (r.gap || '-');
             const lapsDisplay = isNonFinisher ? '-' : (r.laps_completed != null ? r.laps_completed : '-');
 
-            html += `<tr class="${rowClass}">
-                <td class="sira"><strong>${r.position}</strong></td>
-                <td>${r.bib_number}</td>
-                <td>${r.first_name}</td>
-                <td>${r.last_name}${statusBadge(r.status)}</td>
-                <td>${r.license_number || '-'}</td>
-                <td>${r.team || '-'}</td>
-                <td>${r.birth_year || '-'}</td>
-                <td>${r.category_name || '-'}</td>
-                ${isLapRace ? `<td>${lapsDisplay}</td>` : ''}
-                <td class="saga-yasla">${timeDisplay}</td>
-                <td class="saga-yasla">${gapDisplay}</td>
-            </tr>`;
+            html += `<tr class="${rowClass}">`;
+
+            visibleCols.forEach(col => {
+                const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+                let val = '-';
+                switch (col.key) {
+                    case 'position':
+                        val = `<strong class="sira">${r.position}</strong>`;
+                        break;
+                    case 'bib_number':
+                        val = r.bib_number;
+                        break;
+                    case 'first_name':
+                        val = r.first_name || '-';
+                        break;
+                    case 'last_name':
+                        val = `${r.last_name || '-'}${statusBadge(r.status)}`;
+                        break;
+                    case 'license_number':
+                        val = r.license_number || '-';
+                        break;
+                    case 'team':
+                        val = r.team || '-';
+                        break;
+                    case 'birth_year':
+                        val = r.birth_year || '-';
+                        break;
+                    case 'category_name':
+                        val = r.category_name || '-';
+                        break;
+                    case 'laps_completed':
+                        val = lapsDisplay;
+                        break;
+                    case 'adjusted_time':
+                        val = timeDisplay;
+                        break;
+                    case 'gap':
+                        val = gapDisplay;
+                        break;
+                    case 'avg_speed':
+                        if (!isNonFinisher && r.status === 'finished' && r.adjusted_seconds > 0) {
+                            if (r.avg_speed_kmh != null && !isNaN(r.avg_speed_kmh)) {
+                                val = Number(r.avg_speed_kmh).toFixed(2);
+                            } else if (r.avg_speed != null && r.avg_speed !== '') {
+                                val = r.avg_speed;
+                            } else if (r.completed_distance_km > 0) {
+                                val = (r.completed_distance_km / (r.adjusted_seconds / 3600)).toFixed(2);
+                            } else if (r.category_total_distance_km > 0) {
+                                val = (r.category_total_distance_km / (r.adjusted_seconds / 3600)).toFixed(2);
+                            } else {
+                                val = '';
+                            }
+                        } else {
+                            val = '';
+                        }
+                        break;
+                    case 'points':
+                        val = (isNonFinisher || r.points == null) ? '' : r.points;
+                        break;
+                    default:
+                        val = r[col.key] ?? '-';
+                }
+                html += `<td class="${alignClass}">${val}</td>`;
+            });
+
+            html += `<td class="td-col-settings col-center"></td></tr>`;
         });
 
         html += '</tbody></table>';
@@ -289,13 +336,35 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
 
     let html = renderResultsHeaderBox(categoryObj, rows);
 
-    html += `<table class="tablo"><thead><tr>
-        <th>Sıra</th><th>Numara</th><th>Ad</th><th>Soyad</th><th>Lisans</th><th>Takım</th>
-        <th>Doğum Yılı</th>${lapsHeader()}<th style="text-align:right;">Süre</th><th style="text-align:right;">Fark</th>
-    </tr></thead><tbody>`;
+    const layout = window.ColumnManager ? window.ColumnManager.getLayout('results') : [];
+    const visibleCols = layout.filter(col => col.visible !== false);
+
+    html += `<table class="data-table">
+    <colgroup>`;
+
+    visibleCols.forEach(col => {
+        html += `<col data-key="${col.key}" style="width:${col.width}px;">`;
+    });
+    html += `<col class="col-settings" style="width:40px;"></colgroup><thead><tr>`;
+
+    visibleCols.forEach(col => {
+        const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+        html += `<th data-key="${col.key}" style="width:${col.width}px;" class="${alignClass}" draggable="true">
+            <span class="th-label">${col.label}</span>
+            <span class="col-resizer" data-key="${col.key}"></span>
+        </th>`;
+    });
+
+    html += `<th class="th-col-settings col-center" style="width:40px;">
+        <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle">${slidersSvg}</button>
+    </th>`;
+
+    html += `</tr></thead><tbody>`;
+
+    const colspanCount = visibleCols.length + 1;
 
     if (!rows || rows.length === 0) {
-        html += `<tr><td colspan="${isLapRace ? 10 : 9}" style="text-align:center;">Bu kategoride seçilen filtrelere uygun sonuç yok.</td></tr>`;
+        html += `<tr><td colspan="${colspanCount}" class="col-center">Bu kategoride seçilen filtrelere uygun sonuç yok.</td></tr>`;
     } else {
         rows.forEach(r => {
             const isNonFinisher = ['dnf', 'dns', 'dq'].includes(r.status);
@@ -305,18 +374,72 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
             const gapDisplay = isNonFinisher ? '-' : (r.gap || '-');
             const lapsDisplay = isNonFinisher ? '-' : (r.laps_completed != null ? r.laps_completed : '-');
 
-            html += `<tr class="${rowClass}">
-                <td class="sira"><strong>${r.position}</strong></td>
-                <td>${r.bib_number}</td>
-                <td>${r.first_name}</td>
-                <td>${r.last_name}${statusBadge(r.status)}</td>
-                <td>${r.license_number || '-'}</td>
-                <td>${r.team || '-'}</td>
-                <td>${r.birth_year || '-'}</td>
-                ${isLapRace ? `<td>${lapsDisplay}</td>` : ''}
-                <td class="saga-yasla">${timeDisplay}</td>
-                <td class="saga-yasla">${gapDisplay}</td>
-            </tr>`;
+            html += `<tr class="${rowClass}">`;
+
+            visibleCols.forEach(col => {
+                const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+                let val = '-';
+                switch (col.key) {
+                    case 'position':
+                        val = `<strong class="sira">${r.position}</strong>`;
+                        break;
+                    case 'bib_number':
+                        val = r.bib_number;
+                        break;
+                    case 'first_name':
+                        val = r.first_name || '-';
+                        break;
+                    case 'last_name':
+                        val = `${r.last_name || '-'}${statusBadge(r.status)}`;
+                        break;
+                    case 'license_number':
+                        val = r.license_number || '-';
+                        break;
+                    case 'team':
+                        val = r.team || '-';
+                        break;
+                    case 'birth_year':
+                        val = r.birth_year || '-';
+                        break;
+                    case 'category_name':
+                        val = r.category_name || categoryName;
+                        break;
+                    case 'laps_completed':
+                        val = lapsDisplay;
+                        break;
+                    case 'adjusted_time':
+                        val = timeDisplay;
+                        break;
+                    case 'gap':
+                        val = gapDisplay;
+                        break;
+                    case 'avg_speed':
+                        if (!isNonFinisher && r.status === 'finished' && r.adjusted_seconds > 0) {
+                            if (r.avg_speed_kmh != null && !isNaN(r.avg_speed_kmh)) {
+                                val = Number(r.avg_speed_kmh).toFixed(2);
+                            } else if (r.avg_speed != null && r.avg_speed !== '') {
+                                val = r.avg_speed;
+                            } else if (r.completed_distance_km > 0) {
+                                val = (r.completed_distance_km / (r.adjusted_seconds / 3600)).toFixed(2);
+                            } else if (r.category_total_distance_km > 0) {
+                                val = (r.category_total_distance_km / (r.adjusted_seconds / 3600)).toFixed(2);
+                            } else {
+                                val = '';
+                            }
+                        } else {
+                            val = '';
+                        }
+                        break;
+                    case 'points':
+                        val = (isNonFinisher || r.points == null) ? '' : r.points;
+                        break;
+                    default:
+                        val = r[col.key] ?? '-';
+                }
+                html += `<td class="${alignClass}">${val}</td>`;
+            });
+
+            html += `<td class="td-col-settings col-center"></td></tr>`;
         });
     }
 
@@ -356,22 +479,119 @@ function renderByTeam(data) {
 function renderFastest(data) {
     const rows = filterRows(data);
     let html = `<table class="tablo"><thead><tr>
-        <th>Numara</th><th>Ad Soyad</th><th>Kategori</th><th>Tur</th><th style="text-align:right;">Ara Zaman</th>
+        <th class="col-center">Numara</th><th class="col-left">Ad Soyad</th><th class="col-left">Kategori</th><th class="col-center">Tur</th><th class="col-center">Ara Zaman</th>
     </tr></thead><tbody>`;
 
     if (!rows || rows.length === 0) {
-        html += '<tr><td colspan="5" style="text-align:center;">Henüz tur verisi yok.</td></tr>';
+        html += '<tr><td colspan="5" class="col-center">Henüz tur verisi yok.</td></tr>';
     } else {
         rows.forEach(s => {
             html += `<tr>
-                <td>${s.bib_number}</td><td>${s.full_name}</td><td>${s.category_name || '-'}</td>
-                <td>${s.lap_number}</td><td class="saga-yasla">${s.split_time}</td>
+                <td class="col-center">${s.bib_number}</td><td class="col-left">${s.full_name}</td><td class="col-left">${s.category_name || '-'}</td>
+                <td class="col-center">${s.lap_number}</td><td class="col-center">${s.split_time}</td>
             </tr>`;
         });
     }
 
     html += '</tbody></table>';
     return html;
+}
+
+function getExportDataForResults() {
+    const table = document.querySelector('#results-container table.data-table, #results-container table.tablo');
+    if (!table) return null;
+
+    let ths = table.querySelectorAll('thead th');
+    const columns = [];
+    ths.forEach((th, idx) => {
+        if (th.classList.contains('th-actions') || th.classList.contains('th-col-settings') || th.querySelector('.btn-col-settings')) {
+            return;
+        }
+        const key = th.dataset.key || `col_${idx}`;
+        const labelEl = th.querySelector('.th-label');
+        const label = labelEl ? labelEl.textContent.trim() : th.textContent.replace('⚙', '').trim();
+        let width = parseInt(th.style.width, 10);
+        if (!width || isNaN(width)) {
+            width = th.offsetWidth || 100;
+        }
+        const align = th.classList.contains('col-right') ? 'right' : (th.classList.contains('col-center') ? 'center' : 'left');
+        columns.push({ key, label, width, align });
+    });
+
+    const trs = table.querySelectorAll('tbody tr');
+    const rows = [];
+    trs.forEach((tr) => {
+        if (tr.querySelector('.col-center') && tr.children.length <= 1 && (tr.textContent.includes('bulunamadı') || tr.textContent.includes('sonuç yok') || tr.textContent.includes('Henüz sonuç yok'))) return;
+
+        const tds = tr.querySelectorAll('td');
+        if (tds.length < columns.length) return;
+
+        const rowData = {};
+        columns.forEach((col, cIdx) => {
+            if (tds[cIdx]) {
+                rowData[col.key] = tds[cIdx].textContent.trim();
+            }
+        });
+        rows.push(rowData);
+    });
+
+    const view = resultsFilterState.viewMode;
+    let subtitle = 'Genel Klasman';
+    if (view === 'category' && resultsFilterState.categoryName) {
+        subtitle = resultsFilterState.categoryName;
+    } else if (view === 'team') {
+        subtitle = 'Takım Sıralaması';
+    } else if (view === 'fastest') {
+        subtitle = 'En Hızlı Turlar';
+    }
+
+    if (resultsFilterState.team) {
+        subtitle += ` (Takım: ${resultsFilterState.team})`;
+    }
+
+    const summaryEl = document.querySelector('#results-container .results-summary-footer');
+    const summary = summaryEl ? summaryEl.textContent.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim() : '';
+
+    return { columns, rows, subtitle, summary };
+}
+
+async function triggerResultsExport(format) {
+    const exportData = getExportDataForResults();
+
+    const params = new URLSearchParams();
+    if (resultsFilterState.categoryName) {
+        params.append('category', resultsFilterState.categoryName);
+    }
+    if (resultsFilterState.team) {
+        params.append('team', resultsFilterState.team);
+    }
+    params.append('format', format);
+
+    try {
+        const res = await fetch(`/api/results/export?${params.toString()}`, {
+            method: exportData ? 'POST' : 'GET',
+            headers: exportData ? { 'Content-Type': 'application/json' } : {},
+            body: exportData ? JSON.stringify({ ...exportData, format }) : undefined
+        });
+
+        if (!res.ok) {
+            console.error('Export request failed');
+            return;
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const catFilename = resultsFilterState.categoryName ? resultsFilterState.categoryName.replace(/[^a-zA-Z0-9]/g, '_') : 'overall';
+        a.download = format === 'pdf' ? `results_${catFilename}.pdf` : `results_${catFilename}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+    } catch (err) {
+        console.error('Export error:', err);
+    }
 }
 
 function updateExportLinks() {
@@ -460,12 +680,32 @@ async function loadAndRenderResults() {
         if (container) container.innerHTML = renderFastest(data || []);
     }
 
+    if (container && window.ColumnManager && (view === 'category' || view === 'overall')) {
+        window.ColumnManager.attachTableListeners(container, 'results', () => loadAndRenderResults());
+    }
+
     syncResultsUI();
     updateExportLinks();
 }
 
 function setupFilterEventListeners() {
     // Permanent single event listeners attached ONCE on initialization
+    const linkXlsx = document.getElementById('link-export-xlsx');
+    if (linkXlsx) {
+        linkXlsx.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerResultsExport('xlsx');
+        });
+    }
+
+    const linkPdf = document.getElementById('link-export-pdf');
+    if (linkPdf) {
+        linkPdf.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerResultsExport('pdf');
+        });
+    }
+
     const viewSelect = document.getElementById('view-select');
     if (viewSelect) {
         viewSelect.addEventListener('change', (e) => {

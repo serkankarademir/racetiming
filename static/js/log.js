@@ -43,7 +43,9 @@ async function loadAthleteOptions() {
 
 function logRowClass(row) {
     const classes = [];
-    if (row.is_unknown || row.first_name === 'Unknown' || row.category_name === 'Unknown') {
+    if (row.pending) {
+        classes.push('row-pending');
+    } else if (row.is_unknown || row.first_name === 'Unknown' || row.first_name === 'Bilinmeyen' || row.category_name === 'Unknown' || row.category_name === 'Bilinmeyen') {
         classes.push('row-unknown');
     }
     if (row.removed) classes.push('log-removed');
@@ -54,10 +56,24 @@ function logRowClass(row) {
 
 function setupLogTable() {
     logTable = createDataTable(document.getElementById('log-table'), {
+        pageKey: 'log',
         columns: [
             { key: 'log_no', label: 'Sıra No', width: 60 },
             { key: 'passage_time', label: 'Geçiş Zamanı', width: 110 },
-            { key: 'bib_number', label: 'Numara', width: 70 },
+            {
+                key: 'bib_number',
+                label: 'Numara',
+                width: 110,
+                render: (row) => {
+                    if (row.pending) {
+                        return `<div class="pending-input-wrap" style="display:flex; align-items:center; gap:4px;">
+                            <input type="text" inputmode="numeric" pattern="[0-9]*" class="pending-bib-input" data-log-id="${row.id}" placeholder="Göğüs No" value="${row.bib_number || ''}" autocomplete="off" style="width: 70px; height: 26px; font-size: 0.85rem; padding: 2px 4px; text-align: center; font-weight: bold; font-family: var(--font-mono); border: 1px solid #f59e0b; border-radius: 4px; background: #ffffff; color: #000000;" />
+                            <button type="button" class="btn-assign-bib" data-log-id="${row.id}" title="Kaydet" style="padding: 1px 6px; font-size: 0.8rem; height: 26px; cursor: pointer; border-radius: 4px; border: 1px solid #d97706; background: #f59e0b; color: #ffffff; font-weight: bold;">✓</button>
+                        </div>`;
+                    }
+                    return row.bib_number ?? '-';
+                }
+            },
             { key: 'first_name', label: 'Ad', width: 120 },
             { key: 'last_name', label: 'Soyad', width: 120 },
             { key: 'category_name', label: 'Kategori', width: 120 },
@@ -74,7 +90,7 @@ function setupLogTable() {
                     return row.corrected_time;
                 }
             },
-            { key: 'source', label: 'Kaynak', width: 80 },
+            { key: 'source', label: 'Kaynak', width: 110 },
         ],
         getRows: () => logRows,
         rowClass: logRowClass,
@@ -117,7 +133,17 @@ async function loadAthleteLaps(athleteId) {
                 { key: 'lap_number', label: 'Tur', width: 60 },
                 { key: 'passage_time', label: 'Geçiş Saati', width: 110 },
                 { key: 'lap_time', label: 'Tur Süresi', width: 120 },
-                { key: 'total_time', label: 'Toplam Süre', width: 130 },
+                {
+                    key: 'total_time',
+                    label: 'Toplam Süre',
+                    width: 140,
+                    render: (row) => {
+                        if (row.edited && row.original_corrected_time) {
+                            return `<span style="text-decoration: line-through; color: #94a3b8; font-size: 0.85em;">${row.original_corrected_time}</span> <span style="color: #0284c7; font-weight: bold;">${row.total_time}</span>`;
+                        }
+                        return row.total_time;
+                    }
+                },
                 { key: 'source', label: 'Kaynak', width: 90 },
             ],
             getRows: () => currentAthlete.laps,
@@ -253,6 +279,45 @@ document.getElementById('btn-clear-filters')?.addEventListener('click', () => {
     const fc = document.getElementById('filter-category'); if (fc) fc.value = '';
     const fl = document.getElementById('filter-lap'); if (fl) fl.value = '';
     loadLogs();
+});
+
+// --- Inline Bib Assignment for Pending Log Entries ---
+async function handleBibAssignment(logId, bibNumber) {
+    if (!bibNumber) return;
+    try {
+        const result = await api(`/api/logs/${logId}/assign`, {
+            method: 'POST',
+            body: JSON.stringify({ bib_number: bibNumber })
+        });
+        if (result.rejected) {
+            await dialogs.alert(result.error || `${result.first_name} ${result.last_name} zaten finiş yaptı.`);
+        }
+        await loadLogs();
+        await loadAthleteOptions();
+    } catch (err) {
+        await dialogs.alert(err.message);
+        await loadLogs();
+    }
+}
+
+document.getElementById('log-table')?.addEventListener('keydown', async (e) => {
+    if (e.target && e.target.classList.contains('pending-bib-input') && e.key === 'Enter') {
+        e.preventDefault();
+        const logId = e.target.dataset.logId;
+        const bibNumber = e.target.value.trim();
+        await handleBibAssignment(logId, bibNumber);
+    }
+});
+
+document.getElementById('log-table')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.btn-assign-bib');
+    if (btn) {
+        e.preventDefault();
+        const logId = btn.dataset.logId;
+        const input = btn.previousElementSibling;
+        const bibNumber = input ? input.value.trim() : '';
+        await handleBibAssignment(logId, bibNumber);
+    }
 });
 
 (async function init() {

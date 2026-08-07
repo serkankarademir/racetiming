@@ -6,6 +6,7 @@
         <div class="quick-entry-wrapper" style="position: relative;">
             <label for="bibQuickInput"><strong>Numara:</strong></label>
             <input type="text" inputmode="numeric" pattern="[0-9]*" id="bibQuickInput" placeholder="Numarayı girin ve Enter'a basın" autofocus autocomplete="off" />
+            <button type="button" id="btnManualPlus" class="btn btn-primary btn-manual-plus" title="Zaman Yakala ve Tur Ata" aria-label="Zaman Yakala ve Tur Ata">+</button>
             
             <div id="athleteInfoPanel" class="athlete-info-panel">
                 <span id="entryFeedback" class="entry-feedback"></span>
@@ -44,38 +45,41 @@
 
 <!-- Modernized Start Race Dialog -->
 <div id="raceStartOverlay" class="modal-overlay" style="display:none;">
-    <div class="modal-box modern-modal">
+    <div class="modal-box start-race-modal">
         <div class="modal-header">
-            <h3>Yarış Kronometresini Başlat</h3>
-            <button class="modal-close" id="btnCloseStartModal">&times;</button>
+            <div>
+                <h3 class="modal-title">Yarışı Başlat</h3>
+                <p class="modal-subtitle">Kronometrenin nasıl başlatılacağını seçin.</p>
+            </div>
+            <button class="modal-close" id="btnCloseStartModal" aria-label="Close">&times;</button>
         </div>
         <div class="modal-body">
-            <div class="start-option-card">
+            <div class="start-option-card" id="optionCardNow">
                 <label class="radio-label">
-                    <input type="radio" name="startMode" value="now" checked>
+                    <input type="radio" name="startMode" id="startModeNow" value="now" checked>
                     <div class="radio-content">
-                        <strong>Bilgisayar Saati (00:00:00)</strong>
-                        <span>Kronometreyi şu andan itibaren sıfırdan başlatır.</span>
+                        <div class="option-header"><span class="option-icon">▶</span> Hemen Başlat</div>
+                        <div class="option-desc">Bilgisayarın mevcut saatini yarış başlangıç saati olarak kullan.</div>
                     </div>
                 </label>
             </div>
-            <div class="start-option-card">
+            <div class="start-option-card" id="optionCardCustom">
                 <label class="radio-label">
-                    <input type="radio" name="startMode" value="custom">
+                    <input type="radio" name="startMode" id="startModeCustom" value="custom">
                     <div class="radio-content">
-                        <strong>Gerçek Başlangıç Saati</strong>
-                        <span>Yarışın gerçek başlama saatini girin (Örn: 09:00:00). Geçen süre bilgisayar saatinize göre hesaplanacaktır.</span>
+                        <div class="option-header"><span class="option-icon">🕒</span> Gerçek Start Saatini Kullan</div>
+                        <div class="custom-time-block">
+                            <label for="customStartTimeInput" class="input-label">Start Saati</label>
+                            <input type="time" id="customStartTimeInput" step="1" class="form-control time-input" disabled>
+                        </div>
+                        <div class="option-desc">Girilen start saatinden bilgisayar saatine kadar geçen süre otomatik olarak hesaplanır.</div>
                     </div>
                 </label>
-            </div>
-            <div class="form-group" id="customStartTimeGroup" style="display:none; margin-top: 10px;">
-                <label for="customStartTimeInput">Başlangıç Saati (Saat:Dakika:Saniye)</label>
-                <input type="time" id="customStartTimeInput" step="1" class="form-control" style="font-size: 1.1rem;">
             </div>
         </div>
         <div class="modal-footer">
-            <button id="btnConfirmStart" class="btn btn-primary">Başlat (Enter)</button>
-            <button id="btnCancelStart" class="btn btn-secondary">İptal (Esc)</button>
+            <button id="btnCancelStart" class="btn btn-secondary" type="button">İptal</button>
+            <button id="btnConfirmStart" class="btn btn-primary" type="button">Yarışı Başlat</button>
         </div>
     </div>
 </div>

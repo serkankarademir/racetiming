@@ -82,8 +82,11 @@ function renderCategoryTabsNav() {
 
     categories.forEach(cat => {
         const isActive = String(cat.id) === String(filterState.categoryId);
+        const color = cat.color || '#4f46e5';
+        const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
         html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
             <span class="tab-name">${cat.name}</span>
+            ${colorBarHtml}
         </button>`;
     });
 
@@ -152,6 +155,7 @@ function setupTable() {
     if (!tableContainer) return;
 
     table = createDataTable(tableContainer, {
+        pageKey: 'athletes',
         columns: [
             { key: '_row', label: '#', width: 45, render: (row, index) => index + 1 },
             { key: 'bib_number', label: 'Numara', width: 70 },
@@ -237,6 +241,88 @@ function applyFiltersAndRender() {
     updateExportLinks();
 }
 
+function getExportDataForAthletes() {
+    const table = document.querySelector('#athlete-table table.data-table, table.data-table');
+    if (!table) return null;
+
+    const ths = table.querySelectorAll('thead th');
+    const columns = [];
+    ths.forEach((th, idx) => {
+        if (th.classList.contains('th-actions') || th.classList.contains('th-col-settings') || th.querySelector('.btn-col-settings')) {
+            return;
+        }
+        const key = th.dataset.key || (idx === 0 ? '_row' : `col_${idx}`);
+        const labelEl = th.querySelector('.th-label');
+        const label = labelEl ? labelEl.textContent.trim() : th.textContent.replace('⚙', '').trim();
+        let width = parseInt(th.style.width, 10);
+        if (!width || isNaN(width)) {
+            width = th.offsetWidth || 100;
+        }
+        const align = th.classList.contains('col-right') ? 'right' : (th.classList.contains('col-center') ? 'center' : 'left');
+        columns.push({ key, label, width, align });
+    });
+
+    const trs = table.querySelectorAll('tbody tr');
+    const rows = [];
+    trs.forEach((tr) => {
+        if (tr.querySelector('.col-center') && tr.children.length <= 1 && tr.textContent.includes('Veri yok')) return;
+
+        const tds = tr.querySelectorAll('td');
+        if (tds.length < columns.length) return;
+
+        const rowData = {};
+        columns.forEach((col, cIdx) => {
+            if (tds[cIdx]) {
+                rowData[col.key] = tds[cIdx].textContent.trim();
+            }
+        });
+        rows.push(rowData);
+    });
+
+    const catSelect = document.getElementById('filter-category');
+    const teamSelect = document.getElementById('filter-team');
+    const catText = (catSelect && catSelect.selectedIndex > 0) ? catSelect.options[catSelect.selectedIndex].text : 'Tüm Kategoriler';
+    const teamText = (teamSelect && teamSelect.value) ? `Takım: ${teamSelect.value}` : '';
+    const subtitle = teamText ? `${catText} (${teamText})` : catText;
+
+    return { columns, rows, subtitle };
+}
+
+async function triggerAthletesExport(format) {
+    const exportData = getExportDataForAthletes();
+
+    const params = new URLSearchParams();
+    if (filterState.categoryId) params.append('category_id', filterState.categoryId);
+    if (filterState.team) params.append('team', filterState.team);
+    if (filterState.search) params.append('search', filterState.search);
+    params.append('format', format);
+
+    try {
+        const res = await fetch(`/api/athletes/export?${params.toString()}`, {
+            method: exportData ? 'POST' : 'GET',
+            headers: exportData ? { 'Content-Type': 'application/json' } : {},
+            body: exportData ? JSON.stringify({ ...exportData, format }) : undefined
+        });
+
+        if (!res.ok) {
+            console.error('Export request failed');
+            return;
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = format === 'pdf' ? 'start_list.pdf' : 'start_list.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+    } catch (err) {
+        console.error('Export error:', err);
+    }
+}
+
 function updateExportLinks() {
     const params = new URLSearchParams();
     if (filterState.categoryId) params.append('category_id', filterState.categoryId);
@@ -255,6 +341,22 @@ function updateExportLinks() {
 
 function setupFilterEventListeners() {
     // Attach listeners ONCE on permanent DOM elements
+    const linkXlsx = document.getElementById('link-export-xlsx');
+    if (linkXlsx) {
+        linkXlsx.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerAthletesExport('xlsx');
+        });
+    }
+
+    const linkPdf = document.getElementById('link-export-pdf');
+    if (linkPdf) {
+        linkPdf.addEventListener('click', (e) => {
+            e.preventDefault();
+            triggerAthletesExport('pdf');
+        });
+    }
+
     const searchBox = document.getElementById('search-box');
     if (searchBox) {
         searchBox.addEventListener('input', (e) => {

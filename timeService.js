@@ -55,12 +55,24 @@ export class TimeService {
         if (typeof dateInput === 'number') return new Date(dateInput);
 
         if (typeof dateInput === 'string') {
-            const str = dateInput.trim();
+            let str = dateInput.trim();
             if (!str) return this.now();
+
+            if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+                const [d, m, y] = str.split('/');
+                str = `${y}-${m}-${d}`;
+            } else if (/^\d{2}\/\d{2}\/\d{4}\s/.test(str)) {
+                const [d, m, y] = str.substring(0, 10).split('/');
+                str = `${y}-${m}-${d}${str.substring(10)}`;
+            }
 
             const parts = str.split(/\s+/);
             if (parts.length >= 3) {
-                const dateStr = parts[0];
+                let dateStr = parts[0];
+                if (dateStr.includes('/')) {
+                    const [d, m, y] = dateStr.split('/');
+                    if (y && m && d) dateStr = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                }
                 const timeStr = parts[1];
                 const tzName = parts[2];
 
@@ -195,7 +207,44 @@ export class TimeService {
     }
 
     /**
-     * Formats date to YYYY-MM-DD HH:mm:ss in local system timezone.
+     * Formats any date input into dd/MM/yyyy format.
+     * Example: "16/08/2026"
+     */
+    static formatDisplayDate(dateInput) {
+        if (!dateInput || dateInput === '-') return '-';
+        if (typeof dateInput === 'string') {
+            const str = dateInput.trim();
+            if (str === '-' || !str) return '-';
+            if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+                const [y, m, d] = str.substring(0, 10).split('-');
+                return `${d}/${m}/${y}`;
+            }
+            if (/^\d{4}\.\d{2}\.\d{2}/.test(str)) {
+                const [y, m, d] = str.substring(0, 10).split('.');
+                return `${d}/${m}/${y}`;
+            }
+            if (/^\d{2}\.\d{2}\.\d{4}/.test(str)) {
+                const [d, m, y] = str.substring(0, 10).split('.');
+                return `${d}/${m}/${y}`;
+            }
+            if (/^\d{2}\/\d{2}\/\d{4}/.test(str)) {
+                return str.substring(0, 10);
+            }
+        }
+        const d = this.parseDateInput(dateInput);
+        if (isNaN(d.getTime())) return String(dateInput);
+        const tz = this.getTimeZone();
+        const formatter = new Intl.DateTimeFormat('en-GB', {
+            timeZone: tz,
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        });
+        return formatter.format(d); // "16/08/2026"
+    }
+
+    /**
+     * Formats date to dd/MM/yyyy HH:mm:ss in local system timezone.
      */
     static formatDateTimeStr(dateInput = null) {
         const d = this.parseDateInput(dateInput);
@@ -214,24 +263,14 @@ export class TimeService {
         const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
         let hour = getPart('hour');
         if (hour === '24') hour = '00';
-        return `${getPart('year')}-${getPart('month')}-${getPart('day')} ${hour}:${getPart('minute')}:${getPart('second')}`;
+        return `${getPart('day')}/${getPart('month')}/${getPart('year')} ${hour}:${getPart('minute')}:${getPart('second')}`;
     }
 
     /**
-     * Formats date to YYYY-MM-DD in local system timezone.
+     * Formats date to dd/MM/yyyy in local system timezone.
      */
     static formatDateStr(dateInput = null) {
-        const d = this.parseDateInput(dateInput);
-        const tz = this.getTimeZone();
-        const formatter = new Intl.DateTimeFormat('en-CA', {
-            timeZone: tz,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit'
-        });
-        const parts = formatter.formatToParts(d);
-        const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
-        return `${getPart('year')}-${getPart('month')}-${getPart('day')}`;
+        return this.formatDisplayDate(dateInput);
     }
 
     /**

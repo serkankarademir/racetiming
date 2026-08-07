@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/static/css/race_manager.css">
     <script src="/static/js/icons.js"></script>
     <script src="/static/js/dialogs.js"></script>
+    <script src="/static/js/column-manager.js"></script>
 </head>
 <body>
     <div class="app-shell">
@@ -33,9 +34,6 @@
             </nav>
 
             <div class="topbar-right">
-                <% if (typeof page_title !== 'undefined' && page_title) { %>
-                    <span class="topbar-page-title"><%= page_title %></span>
-                <% } %>
                 <div class="app-topbar-race" id="topbarPcClock" style="font-family: var(--font-mono); font-weight: 600;">--:--:--</div>
             </div>
         </header>

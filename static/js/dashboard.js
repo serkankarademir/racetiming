@@ -77,26 +77,135 @@ function updateLiveBibPreview() {
     }
 }
 
-// --- Stopwatch: server-backed ---
+// --- Stopwatch: server-backed with smooth real-time animation ---
+let latestClockState = null;
+let clockAnimFrame = null;
+
+function formatRaceTimeClient(totalSeconds, isTT = false) {
+    if (totalSeconds === null || totalSeconds === undefined) return '-';
+    totalSeconds = Math.max(0.0, totalSeconds);
+
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+
+    if (isTT) {
+        const totalMs = Math.floor(totalSeconds * 1000);
+        const ms = totalMs % 1000;
+        const totalSecs = Math.floor(totalMs / 1000);
+        const hours = Math.floor(totalSecs / 3600);
+        const minutes = Math.floor((totalSecs % 3600) / 60);
+        const seconds = totalSecs % 60;
+
+        if (hours > 0) {
+            return `${hours}h${pad(minutes)}:${pad(seconds)}.${pad(ms, 3)}`;
+        } else {
+            return `${pad(minutes)}:${pad(seconds)}.${pad(ms, 3)}`;
+        }
+    } else {
+        const wholeSeconds = Math.floor(totalSeconds);
+        const hours = Math.floor(wholeSeconds / 3600);
+        const remainder = wholeSeconds % 3600;
+        const minutes = Math.floor(remainder / 60);
+        const seconds = remainder % 60;
+
+        if (hours > 0) {
+            return `${hours}h${pad(minutes)}'${pad(seconds)}"`;
+        } else {
+            return `${pad(minutes)}'${pad(seconds)}"`;
+        }
+    }
+}
+
+function updateClockTick() {
+    const el = document.getElementById('stopwatchDisplay');
+    if (el && latestClockState) {
+        let elapsed = 0;
+        if (latestClockState.running && latestClockState.start_timestamp) {
+            const startMs = new Date(latestClockState.start_timestamp).getTime();
+            const nowMs = Date.now();
+            elapsed = Math.max(0, (nowMs - startMs) / 1000);
+        } else {
+            elapsed = latestClockState.elapsed_seconds || 0;
+        }
+
+        el.textContent = formatRaceTimeClient(elapsed, latestClockState.is_time_trial);
+    }
+
+    if (latestClockState && latestClockState.running) {
+        clockAnimFrame = requestAnimationFrame(updateClockTick);
+    } else {
+        clockAnimFrame = null;
+    }
+}
+
 async function refreshClock() {
     try {
         const state = await api('/api/timing/clock');
-        document.getElementById('stopwatchDisplay').textContent = state.elapsed_time;
-        document.getElementById('startBtn').disabled = state.running;
-        document.getElementById('stopBtn').disabled = !state.running;
+        latestClockState = state;
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        if (startBtn) startBtn.disabled = state.running;
+        if (stopBtn) stopBtn.disabled = !state.running;
+
+        if (!clockAnimFrame) {
+            updateClockTick();
+        }
     } catch (e) { /* no active project */ }
 }
 
-// --- Race Start Dialog with Keyboard Shortcuts ---
+// --- Race Start Dialog with Keyboard Shortcuts & Session Storage ---
+function updateStartModalState(mode) {
+    const isCustom = mode === 'custom';
+    const customInput = document.getElementById('customStartTimeInput');
+    const cardNow = document.getElementById('optionCardNow');
+    const cardCustom = document.getElementById('optionCardCustom');
+
+    if (customInput) {
+        customInput.disabled = !isCustom;
+        if (isCustom) {
+            if (!customInput.value) {
+                const savedTime = sessionStorage.getItem('startRace_lastCustomTime');
+                if (savedTime) {
+                    customInput.value = savedTime;
+                } else {
+                    const now = new Date();
+                    const hh = String(now.getHours()).padStart(2, '0');
+                    const mm = String(now.getMinutes()).padStart(2, '0');
+                    const ss = String(now.getSeconds()).padStart(2, '0');
+                    customInput.value = `${hh}:${mm}:${ss}`;
+                }
+            }
+            setTimeout(() => customInput.focus(), 50);
+        }
+    }
+
+    if (cardNow) cardNow.classList.toggle('selected', !isCustom);
+    if (cardCustom) cardCustom.classList.toggle('selected', isCustom);
+}
+
 function openStartModal() {
     const modal = document.getElementById('raceStartOverlay');
+    if (!modal) return;
+
+    const lastMode = sessionStorage.getItem('startRace_lastMode') || 'now';
+    const radioToSelect = document.querySelector(`input[name="startMode"][value="${lastMode}"]`) || document.querySelector('input[name="startMode"][value="now"]');
+    if (radioToSelect) {
+        radioToSelect.checked = true;
+    }
+
+    updateStartModalState(radioToSelect ? radioToSelect.value : 'now');
+
     modal.style.display = 'flex';
     document.addEventListener('keydown', handleStartModalKeydown);
+
+    if (lastMode !== 'custom') {
+        const startNowRadio = document.getElementById('startModeNow');
+        if (startNowRadio) setTimeout(() => startNowRadio.focus(), 50);
+    }
 }
 
 function closeStartModal() {
     const modal = document.getElementById('raceStartOverlay');
-    modal.style.display = 'none';
+    if (modal) modal.style.display = 'none';
     document.removeEventListener('keydown', handleStartModalKeydown);
 }
 
@@ -111,13 +220,19 @@ function handleStartModalKeydown(e) {
 }
 
 async function confirmStartRace() {
-    const mode = document.querySelector('input[name="startMode"]:checked').value;
+    const checkedRadio = document.querySelector('input[name="startMode"]:checked');
+    const mode = checkedRadio ? checkedRadio.value : 'now';
     const payload = {};
+
+    sessionStorage.setItem('startRace_lastMode', mode);
+
     if (mode === 'custom') {
         const value = document.getElementById('customStartTimeInput').value;
         if (!value) { await dialogs.alert('Bir başlangıç saati girin.'); return; }
         payload.custom_start_time = value;
+        sessionStorage.setItem('startRace_lastCustomTime', value);
     }
+
     try {
         await api('/api/timing/clock/start', { method: 'POST', body: JSON.stringify(payload) });
         closeStartModal();
@@ -135,12 +250,29 @@ if (btnCloseStartModal) btnCloseStartModal.addEventListener('click', closeStartM
 document.getElementById('btnConfirmStart')?.addEventListener('click', confirmStartRace);
 
 document.querySelectorAll('input[name="startMode"]').forEach(radio => {
-    radio.addEventListener('change', () => {
-        const checkedRadio = document.querySelector('input[name="startMode"]:checked');
-        const isCustom = checkedRadio && checkedRadio.value === 'custom';
-        const customGroup = document.getElementById('customStartTimeGroup');
-        if (customGroup) customGroup.style.display = isCustom ? '' : 'none';
+    radio.addEventListener('change', (e) => {
+        updateStartModalState(e.target.value);
     });
+});
+
+document.getElementById('optionCardNow')?.addEventListener('click', (e) => {
+    if (e.target.tagName !== 'INPUT') {
+        const radio = document.getElementById('startModeNow');
+        if (radio) {
+            radio.checked = true;
+            updateStartModalState('now');
+        }
+    }
+});
+
+document.getElementById('optionCardCustom')?.addEventListener('click', (e) => {
+    if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
+        const radio = document.getElementById('startModeCustom');
+        if (radio) {
+            radio.checked = true;
+            updateStartModalState('custom');
+        }
+    }
 });
 
 document.getElementById('stopBtn')?.addEventListener('click', async () => {
@@ -183,6 +315,43 @@ if (bibInput) {
         bibInput.focus({ preventScroll: true });
     });
 }
+
+// --- Manual Passage Instant Capture (+) ---
+async function recordPendingPassage() {
+    let elapsedSecs = 0;
+    if (latestClockState && latestClockState.running && latestClockState.start_timestamp) {
+        const startMs = new Date(latestClockState.start_timestamp).getTime();
+        const nowMs = Date.now();
+        elapsedSecs = Math.max(0, (nowMs - startMs) / 1000);
+    } else {
+        elapsedSecs = latestClockState ? (latestClockState.elapsed_seconds || 0) : 0;
+    }
+    const isTT = Boolean(latestClockState?.is_time_trial);
+    const capturedRawTime = formatRaceTimeClient(elapsedSecs, isTT);
+    const capturedTimestamp = new Date().toISOString();
+
+    try {
+        await api('/api/logs/pending', {
+            method: 'POST',
+            body: JSON.stringify({
+                raw_time: capturedRawTime,
+                timestamp: capturedTimestamp,
+                source: 'Manual (Bekliyor)'
+            })
+        });
+
+        showFeedback(`✓ Zaman yakalandı (${capturedRawTime}) - Kayıt Defteri'ne eklendi. Numara ataması bekleniyor.`, false);
+    } catch (err) {
+        showFeedback(err.message, true);
+    }
+
+    const mainBibInput = document.getElementById('bibQuickInput');
+    if (mainBibInput) {
+        mainBibInput.focus({ preventScroll: true });
+    }
+}
+
+document.getElementById('btnManualPlus')?.addEventListener('click', recordPendingPassage);
 
 async function applyStatus(bibNumber, status) {
     if (!bibNumber) return;
@@ -255,7 +424,7 @@ function getCombinedAllCategoriesGroup() {
 }
 
 function renderCategoryTable(category, groups) {
-    const isAllCategories = (category === '__all__');
+    const isAllCategories = category === '__all__';
     const allRows = [
         ...(groups?.active || []),
         ...(groups?.not_started || []),
@@ -264,30 +433,39 @@ function renderCategoryTable(category, groups) {
         ...(groups?.dq || [])
     ];
 
-    const categoryColHeader = isAllCategories ? '<th>Kategori</th>' : '';
-    const colspanCount = isAllCategories ? 12 : 11;
+    const layout = window.ColumnManager ? window.ColumnManager.getLayout('race') : [];
+    const visibleCols = layout.filter(col => col.visible !== false);
 
     let html = `<div class="category-group">
         <div class="data-table-wrap no-scroll">
-        <table class="data-table" style="table-layout:auto;">
-        <thead><tr>
-            <th style="width:60px;">Sıra</th>
-            <th style="width:75px;">Numara</th>
-            <th>Ad</th>
-            <th>Soyad</th>
-            <th>Lisans No</th>
-            <th>Takım</th>
-            ${categoryColHeader}
-            <th style="width:60px;">Tur</th>
-            <th style="width:110px;" class="saga-yasla">Zaman</th>
-            <th style="width:100px;" class="saga-yasla">Fark</th>
-            <th style="width:110px;" class="saga-yasla">Son Tur</th>
-            <th style="width:100px;" class="saga-yasla">Durum</th>
-        </tr></thead>
-        <tbody>`;
+        <table class="data-table">
+        <colgroup>`;
+
+    visibleCols.forEach(col => {
+        html += `<col data-key="${col.key}" style="width:${col.width}px;">`;
+    });
+    html += `<col class="col-settings" style="width:40px;"></colgroup><thead><tr>`;
+
+    visibleCols.forEach(col => {
+        const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+        html += `<th data-key="${col.key}" style="width:${col.width}px;" class="${alignClass}" draggable="true">
+            <span class="th-label">${col.label}</span>
+            <span class="col-resizer" data-key="${col.key}"></span>
+        </th>`;
+    });
+
+    const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+
+    html += `<th class="th-col-settings col-center" style="width:40px;">
+        <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle">${slidersSvg}</button>
+    </th>`;
+
+    html += `</tr></thead><tbody>`;
+
+    const colspanCount = visibleCols.length + 1;
 
     if (allRows.length === 0) {
-        html += `<tr><td colspan="${colspanCount}" style="text-align:center;">Henüz gösterilecek sporcu yok.</td></tr>`;
+        html += `<tr><td colspan="${colspanCount}" class="col-center">Henüz gösterilecek sporcu yok.</td></tr>`;
     }
 
     allRows.forEach(e => {
@@ -311,22 +489,55 @@ function renderCategoryTable(category, groups) {
             statusBadgeHtml = '<span class="status-pill status-active">Yarışta</span>';
         }
 
-        const categoryTdHtml = isAllCategories ? `<td>${e.category_name || '-'}</td>` : '';
+        html += `<tr class="${rowClass}" data-athlete-id="${e.athlete_id}" data-bib="${e.bib_number}" data-full-name="${e.first_name} ${e.last_name}" data-lap-id="${e.latest_lap_id || ''}" oncontextmenu="return false;">`;
 
-        html += `<tr class="${rowClass}" data-athlete-id="${e.athlete_id}" data-bib="${e.bib_number}" data-full-name="${e.first_name} ${e.last_name}" data-lap-id="${e.latest_lap_id || ''}" oncontextmenu="return false;">
-            <td>${e.category_position}</td>
-            <td><strong>${e.bib_number}</strong>${flagHtml}</td>
-            <td>${e.first_name}</td>
-            <td>${e.last_name}</td>
-            <td>${e.license_number || '-'}</td>
-            <td>${e.team || '-'}</td>
-            ${categoryTdHtml}
-            <td>${e.lap_count}</td>
-            <td class="saga-yasla">${e.elapsed_time}</td>
-            <td class="saga-yasla">${e.gap || '-'}</td>
-            <td class="saga-yasla">${e.last_lap_time}</td>
-            <td class="saga-yasla">${statusBadgeHtml}</td>
-        </tr>`;
+        visibleCols.forEach(col => {
+            const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+            let val = '-';
+            switch (col.key) {
+                case 'category_position':
+                    val = e.category_position ?? '-';
+                    break;
+                case 'bib_number':
+                    val = `<strong>${e.bib_number}</strong>${flagHtml}`;
+                    break;
+                case 'first_name':
+                    val = e.first_name || '-';
+                    break;
+                case 'last_name':
+                    val = e.last_name || '-';
+                    break;
+                case 'license_number':
+                    val = e.license_number || '-';
+                    break;
+                case 'team':
+                    val = e.team || '-';
+                    break;
+                case 'category_name':
+                    val = e.category_name || '-';
+                    break;
+                case 'lap_count':
+                    val = e.lap_count ?? 0;
+                    break;
+                case 'elapsed_time':
+                    val = e.elapsed_time || '-';
+                    break;
+                case 'gap':
+                    val = e.gap || '-';
+                    break;
+                case 'last_lap_time':
+                    val = e.last_lap_time || '-';
+                    break;
+                case 'status':
+                    val = statusBadgeHtml;
+                    break;
+                default:
+                    val = e[col.key] ?? '-';
+            }
+            html += `<td class="${alignClass}">${val}</td>`;
+        });
+
+        html += `<td class="td-col-settings col-center"></td></tr>`;
     });
 
     html += '</tbody></table></div></div>';
@@ -401,6 +612,16 @@ function positionTooltip(e) {
     tooltipEl.style.top = `${Math.max(10, top)}px`;
 }
 
+let dashboardCategoriesList = [];
+async function loadDashboardCategories() {
+    try {
+        const cats = await api('/api/categories');
+        if (Array.isArray(cats)) dashboardCategoriesList = cats;
+    } catch (e) {
+        dashboardCategoriesList = [];
+    }
+}
+
 function renderCategoryTabs(categoryNames) {
     const tabsBar = document.getElementById('categoryTabsBar');
     const tabsActions = document.getElementById('categoryTabsActions');
@@ -430,8 +651,12 @@ function renderCategoryTabs(categoryNames) {
 
     categoryNames.forEach(catName => {
         const isActive = catName === activeCategoryTab;
+        const catObj = dashboardCategoriesList.find(c => c.name === catName);
+        const color = catObj?.color || '#4f46e5';
+        const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
         tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${catName}">
             <span class="tab-name">${catName}</span>
+            ${colorBarHtml}
         </button>`;
     });
 
@@ -557,6 +782,9 @@ function renderDashboardView(resetScroll = false) {
         } else {
             container.innerHTML = '<p class="text-muted">Bu kategoride gösterilecek veri yok.</p>';
         }
+        if (window.ColumnManager) {
+            window.ColumnManager.attachTableListeners(container, 'race', () => renderDashboardView(true));
+        }
     }
 
     attachContextMenuHandlers();
@@ -591,6 +819,7 @@ function renderDashboardView(resetScroll = false) {
 async function loadBoard() {
     try {
         latestBoard = await api('/api/timing/board');
+        await loadDashboardCategories();
     } catch (e) {
         const container = document.getElementById('categoryBreakdownsContainer');
         if (container) container.innerHTML = '<p class="text-muted">Açık bir yarış yok.</p>';

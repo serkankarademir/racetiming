@@ -7,7 +7,7 @@
     "dev": "tsx watch server.js",
     "build": "echo 'No build step required'",
     "lint": "node -c server.js",
-    "start": "tsx server.js",
+    "start": "node server.js",
     "electron": "electron .",
     "dist": "electron-builder --win",
     "dist:dir": "electron-builder --win --dir"

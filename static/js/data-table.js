@@ -3,7 +3,7 @@
 // Search/filter stay the caller's responsibility (usually a server query);
 // this component only renders whatever row array it's given.
 
-function createDataTable(container, { columns, getRows, rowActions, rowClass }) {
+function createDataTable(container, { pageKey, columns: baseColumns, getRows, rowActions, rowClass }) {
     // columns: [{ key, label, width (px, optional), render(row, index) -> string (optional) }]
     // getRows(): () => array of row objects currently loaded
     // rowActions(row): () => html string for an actions cell (optional)
@@ -11,6 +11,29 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
 
     let sortKey = null;
     let sortDir = 1; // 1 = asc, -1 = desc
+
+    function getEffectiveColumns() {
+        if (!pageKey || typeof window.ColumnManager === 'undefined') {
+            return baseColumns;
+        }
+
+        const layout = window.ColumnManager.getLayout(pageKey);
+        const baseMap = new Map(baseColumns.map(c => [c.key, c]));
+        const effective = [];
+
+        layout.forEach(colConfig => {
+            if (colConfig.visible === false) return;
+            const baseCol = baseMap.get(colConfig.key);
+            if (baseCol) {
+                effective.push({
+                    ...baseCol,
+                    width: colConfig.width || baseCol.width
+                });
+            }
+        });
+
+        return effective;
+    }
 
     function sortedRows() {
         const rows = [...getRows()];
@@ -27,21 +50,48 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
     }
 
     function render() {
+        const columns = getEffectiveColumns();
         const rows = sortedRows();
 
-        let html = '<div class="data-table-wrap"><table class="data-table"><thead><tr>';
+        let html = '<div class="data-table-wrap"><table class="data-table"><colgroup>';
+        columns.forEach(col => {
+            html += `<col data-key="${col.key}" style="width:${col.width ? col.width + 'px' : 'auto'};">`;
+        });
+        if (rowActions) {
+            html += `<col class="col-actions" style="width:110px;">`;
+        } else {
+            html += `<col class="col-settings" style="width:40px;">`;
+        }
+        html += '</colgroup><thead><tr>';
+
         columns.forEach(col => {
             const arrow = sortKey === col.key ? (sortDir === 1 ? '\u25B2' : '\u25BC') : '';
-            html += `<th data-key="${col.key}" style="${col.width ? `width:${col.width}px;` : ''}">
-                ${col.label}<span class="sort-arrow">${arrow}</span>
+            const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+            html += `<th data-key="${col.key}" class="${alignClass}" style="${col.width ? `width:${col.width}px;` : ''}" draggable="true">
+                <span class="th-label">${col.label}</span><span class="sort-arrow">${arrow}</span>
                 <span class="col-resizer" data-key="${col.key}"></span>
             </th>`;
         });
-        if (rowActions) html += '<th class="th-actions" style="width:84px; text-align:center;">İşlemler</th>';
+
+        const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+
+        if (rowActions) {
+            html += `<th class="th-actions col-center" style="width:110px;">
+                <span>İşlemler</span>
+                <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle" style="margin-left:4px;">${slidersSvg}</button>
+            </th>`;
+        } else {
+            html += `<th class="th-col-settings col-center" style="width:40px;">
+                <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle">${slidersSvg}</button>
+            </th>`;
+        }
+
         html += '</tr></thead><tbody>';
 
+        const totalColCount = columns.length + 1;
+
         if (rows.length === 0) {
-            html += `<tr><td colspan="${columns.length + (rowActions ? 1 : 0)}" style="text-align:center;">Veri yok.</td></tr>`;
+            html += `<tr><td colspan="${totalColCount}" class="col-center">Veri yok.</td></tr>`;
         }
 
         rows.forEach((row, index) => {
@@ -49,18 +99,24 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
             html += `<tr${cls ? ` class="${cls}"` : ''}>`;
             columns.forEach(col => {
                 const value = col.render ? col.render(row, index) : (row[col.key] ?? '-');
-                html += `<td title="${String(value).replace(/"/g, '&quot;')}">${value}</td>`;
+                const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
+                html += `<td class="${alignClass}" title="${String(value).replace(/"/g, '&quot;')}">${value}</td>`;
             });
-            if (rowActions) html += `<td class="td-actions" style="text-align:center;">${rowActions(row)}</td>`;
+            if (rowActions) {
+                html += `<td class="td-actions col-center">${rowActions(row)}</td>`;
+            } else {
+                html += `<td class="td-col-settings col-center"></td>`;
+            }
             html += '</tr>';
         });
 
         html += '</tbody></table></div>';
         container.innerHTML = html;
 
+        // Sorting listener
         container.querySelectorAll('th[data-key]').forEach(th => {
             th.addEventListener('click', (e) => {
-                if (e.target.classList.contains('col-resizer')) return;
+                if (e.target.classList.contains('col-resizer') || e.target.closest('.btn-col-settings')) return;
                 const key = th.dataset.key;
                 if (sortKey === key) {
                     sortDir *= -1;
@@ -72,32 +128,12 @@ function createDataTable(container, { columns, getRows, rowActions, rowClass }) 
             });
         });
 
-        container.querySelectorAll('.col-resizer').forEach(handle => {
-            handle.addEventListener('mousedown', (e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                const th = handle.closest('th');
-                const startX = e.clientX;
-                const startWidth = th.offsetWidth;
-
-                function onMove(moveEvent) {
-                    const newWidth = Math.max(50, startWidth + (moveEvent.clientX - startX));
-                    th.style.width = `${newWidth}px`;
-                }
-                function onUp() {
-                    document.removeEventListener('mousemove', onMove);
-                    document.removeEventListener('mouseup', onUp);
-                }
-                document.addEventListener('mousemove', onMove);
-                document.addEventListener('mouseup', onUp);
-            });
-        });
-
-        if (rowActions) {
-            container.dispatchEvent(new CustomEvent('rendered'));
-        } else {
-            container.dispatchEvent(new CustomEvent('rendered'));
+        // Attach ColumnManager listeners (resizing, drag & drop, popup settings button)
+        if (pageKey && window.ColumnManager) {
+            window.ColumnManager.attachTableListeners(container, pageKey, () => render());
         }
+
+        container.dispatchEvent(new CustomEvent('rendered'));
     }
 
     return { render };

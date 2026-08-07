@@ -123,35 +123,59 @@ function updateRaceTypeToggles(isLap, containerPrefix = '') {
     }
 }
 
+function getIsLapRace() {
+    const isLapSelect = document.getElementById('is_lap_race');
+    if (isLapSelect && isLapSelect.value !== '') {
+        return isLapSelect.value === 'true';
+    }
+    if (typeof activeProject !== 'undefined' && activeProject && activeProject.is_lap_race !== undefined) {
+        return activeProject.is_lap_race !== false;
+    }
+    return true;
+}
+
 function updateCategoryFieldsVisibility(isLap) {
+    if (isLap === undefined) isLap = getIsLapRace();
+
     const container = document.getElementById('cat_lap_fields_container');
     const totalDistInput = document.getElementById('cat_total_distance_km');
+    const totalDistHint = document.getElementById('cat_total_dist_hint');
     const lapsInput = document.getElementById('cat_laps');
+    const lapDistInput = document.getElementById('cat_lap_distance_km');
 
     if (container) {
-        container.style.display = isLap ? 'contents' : 'none';
+        container.style.display = isLap ? 'grid' : 'none';
     }
 
     if (lapsInput) {
         lapsInput.required = isLap;
+    }
+    if (lapDistInput) {
+        lapDistInput.required = isLap;
     }
 
     if (totalDistInput) {
         totalDistInput.readOnly = isLap;
         if (isLap) {
             calculateCategoryTotalDistance();
+        } else {
+            totalDistInput.readOnly = false;
         }
+    }
+
+    if (totalDistHint) {
+        totalDistHint.style.display = isLap ? 'block' : 'none';
     }
 
     const firstDiffCheck = document.getElementById('cat_first_lap_different');
     const firstDistGroup = document.getElementById('cat_first_lap_dist_group');
     if (firstDistGroup && firstDiffCheck) {
-        firstDistGroup.style.display = (isLap && firstDiffCheck.checked) ? '' : 'none';
+        firstDistGroup.style.display = (isLap && firstDiffCheck.checked) ? 'block' : 'none';
     }
 }
 
 function calculateCategoryTotalDistance() {
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
+    const isLap = getIsLapRace();
     const totalDistInput = document.getElementById('cat_total_distance_km');
     if (!totalDistInput) return;
 
@@ -177,17 +201,97 @@ function calculateCategoryTotalDistance() {
     totalDistInput.value = (total > 0 && !isNaN(total)) ? total.toFixed(2) : '';
 }
 
-// Event listeners for category distance calculation
-document.getElementById('cat_laps')?.addEventListener('input', calculateCategoryTotalDistance);
-document.getElementById('cat_lap_distance_km')?.addEventListener('input', calculateCategoryTotalDistance);
-document.getElementById('cat_first_lap_distance_km')?.addEventListener('input', calculateCategoryTotalDistance);
+// Validation helpers for Category Modal
+function clearCategoryErrors() {
+    const errorEls = document.querySelectorAll('.field-error-msg');
+    errorEls.forEach(el => el.textContent = '');
+    const invalidInputs = document.querySelectorAll('.category-modal .has-error');
+    invalidInputs.forEach(input => input.classList.remove('has-error'));
+}
+
+function showCategoryFieldError(fieldId, errorMsg) {
+    const input = document.getElementById(fieldId);
+    const errSpan = document.getElementById('err_' + fieldId);
+    if (input) input.classList.add('has-error');
+    if (errSpan) errSpan.textContent = errorMsg;
+}
+
+function clearCategoryFieldError(fieldId) {
+    const input = document.getElementById(fieldId);
+    const errSpan = document.getElementById('err_' + fieldId);
+    if (input) input.classList.remove('has-error');
+    if (errSpan) errSpan.textContent = '';
+}
+
+function validateCategoryForm() {
+    clearCategoryErrors();
+    let isValid = true;
+    const isLap = getIsLapRace();
+
+    // 1. Category Name
+    const nameVal = document.getElementById('cat_name')?.value.trim();
+    if (!nameVal) {
+        showCategoryFieldError('cat_name', 'Kategori adı zorunludur.');
+        isValid = false;
+    }
+
+    if (isLap) {
+        // 2. Laps
+        const lapsVal = parseInt(document.getElementById('cat_laps')?.value, 10);
+        if (isNaN(lapsVal) || lapsVal < 1) {
+            showCategoryFieldError('cat_laps', 'En az 1 tur olmalıdır.');
+            isValid = false;
+        }
+
+        // 3. Lap distance
+        const lapDistVal = parseFloat(document.getElementById('cat_lap_distance_km')?.value);
+        if (isNaN(lapDistVal) || lapDistVal <= 0) {
+            showCategoryFieldError('cat_lap_distance_km', 'Geçerli bir tur mesafesi girin (> 0).');
+            isValid = false;
+        }
+
+        // 4. First lap distance
+        const firstDiff = document.getElementById('cat_first_lap_different')?.checked;
+        if (firstDiff) {
+            const firstDistVal = parseFloat(document.getElementById('cat_first_lap_distance_km')?.value);
+            if (isNaN(firstDistVal) || firstDistVal <= 0) {
+                showCategoryFieldError('cat_first_lap_distance_km', 'Geçerli ilk tur mesafesi girin (> 0).');
+                isValid = false;
+            }
+        }
+    } else {
+        // Single Pass Race
+        const totalDistVal = parseFloat(document.getElementById('cat_total_distance_km')?.value);
+        if (isNaN(totalDistVal) || totalDistVal <= 0) {
+            showCategoryFieldError('cat_total_distance_km', 'Geçerli toplam mesafe girin (> 0).');
+            isValid = false;
+        }
+    }
+
+    return isValid;
+}
+
+// Event listeners for category distance calculation and live validation
+['cat_laps', 'cat_lap_distance_km', 'cat_first_lap_distance_km'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', () => {
+        clearCategoryFieldError(id);
+        calculateCategoryTotalDistance();
+    });
+});
+
+['cat_name', 'cat_total_distance_km'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', () => {
+        clearCategoryFieldError(id);
+    });
+});
 
 document.getElementById('cat_first_lap_different')?.addEventListener('change', (e) => {
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
+    const isLap = getIsLapRace();
     const firstDistGroup = document.getElementById('cat_first_lap_dist_group');
     if (firstDistGroup) {
-        firstDistGroup.style.display = (isLap && e.target.checked) ? '' : 'none';
+        firstDistGroup.style.display = (isLap && e.target.checked) ? 'block' : 'none';
     }
+    clearCategoryFieldError('cat_first_lap_distance_km');
     calculateCategoryTotalDistance();
 });
 
@@ -409,7 +513,11 @@ function fillCategoryForm(cat) {
     document.getElementById('cat_start_time').value = cat.start_time || '';
     document.getElementById('cat_start_interval').value = cat.start_interval || 0;
 
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
+    const pointsVal = cat.points_scale || cat.points || '';
+    const pointsScaleInput = document.getElementById('cat_points_scale');
+    if (pointsScaleInput) pointsScaleInput.value = pointsVal;
+
+    const isLap = getIsLapRace();
     if (document.getElementById('cat_laps')) {
         document.getElementById('cat_laps').value = cat.number_of_laps || cat.laps || 1;
     }
@@ -429,42 +537,141 @@ function fillCategoryForm(cat) {
     document.getElementById('cat_color').value = cat.color || '#4f46e5';
     document.getElementById('cat_notes').value = cat.notes || '';
 
+    const msgEl = document.getElementById('pointsApplyMsg');
+    if (msgEl) msgEl.textContent = '';
+
     updateCategoryFieldsVisibility(isLap);
-    setButtonLabel('cat-submit-btn', 'save', 'Değişiklikleri Kaydet');
-    document.getElementById('cat-cancel-edit').style.display = 'inline-block';
 }
 
 function resetCategoryForm() {
-    document.getElementById('category-form').reset();
-    document.getElementById('cat_edit_id').value = '';
-    document.getElementById('cat_color').value = '#4f46e5';
+    document.getElementById('category-form')?.reset();
+    if (document.getElementById('cat_edit_id')) document.getElementById('cat_edit_id').value = '';
+    if (document.getElementById('cat_color')) document.getElementById('cat_color').value = '#4f46e5';
+    if (document.getElementById('cat_points_scale')) document.getElementById('cat_points_scale').value = '';
     if (document.getElementById('cat_first_lap_different')) {
         document.getElementById('cat_first_lap_different').checked = false;
     }
 
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
-    updateCategoryFieldsVisibility(isLap);
+    const msgEl = document.getElementById('pointsApplyMsg');
+    if (msgEl) msgEl.textContent = '';
 
-    setButtonLabel('cat-submit-btn', 'plus', 'Kategori Ekle');
-    document.getElementById('cat-cancel-edit').style.display = 'none';
+    const isLap = getIsLapRace();
+    updateCategoryFieldsVisibility(isLap);
 }
 
-document.getElementById('cat-cancel-edit')?.addEventListener('click', resetCategoryForm);
+function openCategoryModal(isEdit = false, catData = null) {
+    const modal = document.getElementById('categoryModalOverlay');
+    if (!modal) return;
 
-document.getElementById('category-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const messageEl = document.getElementById('category-form-mesaj');
-    if (messageEl) messageEl.textContent = '';
+    clearCategoryErrors();
 
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
+    const titleEl = document.getElementById('categoryModalTitle');
+    const submitBtn = document.getElementById('cat-submit-btn');
+    const msgEl = document.getElementById('category-form-mesaj');
+
+    if (msgEl) msgEl.textContent = '';
+
+    const isLap = getIsLapRace();
+
+    if (isEdit && catData) {
+        if (titleEl) titleEl.textContent = 'Kategori Düzenle';
+        if (submitBtn) submitBtn.textContent = 'Değişiklikleri Kaydet';
+        fillCategoryForm(catData);
+    } else {
+        if (titleEl) titleEl.textContent = 'Kategori Ekle';
+        if (submitBtn) submitBtn.textContent = 'Kategori Ekle';
+        resetCategoryForm();
+    }
+
+    updateCategoryFieldsVisibility(isLap);
+
+    modal.style.display = 'flex';
+    requestAnimationFrame(() => {
+        modal.classList.add('active');
+    });
+
+    document.addEventListener('keydown', handleCategoryModalKeyDown);
+
+    setTimeout(() => {
+        document.getElementById('cat_name')?.focus();
+    }, 80);
+}
+
+function closeCategoryModal() {
+    const modal = document.getElementById('categoryModalOverlay');
+    if (modal) {
+        modal.classList.remove('active');
+        setTimeout(() => {
+            modal.style.display = 'none';
+        }, 200);
+    }
+
+    clearCategoryErrors();
+    const msgEl = document.getElementById('category-form-mesaj');
+    if (msgEl) msgEl.textContent = '';
+
+    document.removeEventListener('keydown', handleCategoryModalKeyDown);
+}
+
+function handleCategoryModalKeyDown(e) {
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCategoryModal();
+    }
+}
+
+document.getElementById('btn-open-add-category-modal')?.addEventListener('click', () => {
+    openCategoryModal(false);
+});
+
+document.getElementById('btnCloseCategoryModal')?.addEventListener('click', closeCategoryModal);
+document.getElementById('cat-cancel-modal')?.addEventListener('click', closeCategoryModal);
+
+document.getElementById('categoryModalOverlay')?.addEventListener('click', (e) => {
+    if (e.target.id === 'categoryModalOverlay') {
+        closeCategoryModal();
+    }
+});
+
+document.querySelectorAll('.points-presets .btn-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const presetVal = btn.dataset.preset || '';
+        const input = document.getElementById('cat_points_scale');
+        if (input) {
+            input.value = presetVal;
+            input.focus();
+        }
+    });
+});
+
+document.getElementById('btnApplyPointsModal')?.addEventListener('click', async () => {
+    const pointsScale = document.getElementById('cat_points_scale')?.value.trim() || '';
+    const msgEl = document.getElementById('pointsApplyMsg');
+    if (msgEl) {
+        msgEl.style.color = '#3b82f6';
+        msgEl.textContent = 'Puanlar uygulanıyor...';
+    }
+
+    const catName = document.getElementById('cat_name')?.value.trim();
+    if (!catName) {
+        if (msgEl) {
+            msgEl.style.color = '#dc2626';
+            msgEl.textContent = 'Önce kategori adını giriniz.';
+        }
+        document.getElementById('cat_name')?.focus();
+        return;
+    }
+
     const editId = document.getElementById('cat_edit_id')?.value;
+    const isLap = getIsLapRace();
 
     const payload = {
-        name: document.getElementById('cat_name')?.value.trim(),
+        name: catName,
         start_time: document.getElementById('cat_start_time')?.value || null,
         start_interval: parseInt(document.getElementById('cat_start_interval')?.value, 10) || 0,
         color: document.getElementById('cat_color')?.value,
         notes: document.getElementById('cat_notes')?.value.trim() || null,
+        points_scale: pointsScale
     };
 
     if (isLap) {
@@ -473,7 +680,81 @@ document.getElementById('category-form')?.addEventListener('submit', async (e) =
         payload.lap_distance_km = parseFloat(document.getElementById('cat_lap_distance_km')?.value) || 0;
         payload.first_lap_different = document.getElementById('cat_first_lap_different')?.checked || false;
         payload.first_lap_distance_km = payload.first_lap_different ? (parseFloat(document.getElementById('cat_first_lap_distance_km')?.value) || 0) : null;
+        payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
     } else {
+        payload.number_of_laps = 1;
+        payload.laps = 1;
+        payload.lap_distance_km = null;
+        payload.first_lap_different = false;
+        payload.first_lap_distance_km = null;
+        payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
+    }
+
+    try {
+        let resCat;
+        if (editId) {
+            resCat = await api(`/api/categories/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        } else {
+            resCat = await api('/api/categories', { method: 'POST', body: JSON.stringify(payload) });
+            if (resCat && resCat.id) {
+                document.getElementById('cat_edit_id').value = resCat.id;
+            }
+        }
+
+        if (msgEl) {
+            msgEl.style.color = '#16a34a';
+            msgEl.textContent = '✓ Puanlar başarıyla uygulandı!';
+        }
+
+        await loadCategories();
+        await loadSummary();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+        if (typeof window.loadAndRenderResults === 'function') {
+            await window.loadAndRenderResults();
+        }
+    } catch (err) {
+        if (msgEl) {
+            msgEl.style.color = '#dc2626';
+            msgEl.textContent = err.message || 'Puanlar uygulanamadı.';
+        }
+    }
+});
+
+document.getElementById('category-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    if (!validateCategoryForm()) {
+        return;
+    }
+
+    const messageEl = document.getElementById('category-form-mesaj');
+    if (messageEl) messageEl.textContent = '';
+
+    const isLap = getIsLapRace();
+    const editId = document.getElementById('cat_edit_id')?.value;
+
+    const payload = {
+        name: document.getElementById('cat_name')?.value.trim(),
+        start_time: document.getElementById('cat_start_time')?.value || null,
+        start_interval: parseInt(document.getElementById('cat_start_interval')?.value, 10) || 0,
+        color: document.getElementById('cat_color')?.value,
+        notes: document.getElementById('cat_notes')?.value.trim() || null,
+        points_scale: document.getElementById('cat_points_scale')?.value.trim() || ''
+    };
+
+    if (isLap) {
+        payload.number_of_laps = parseInt(document.getElementById('cat_laps')?.value, 10) || 1;
+        payload.laps = payload.number_of_laps;
+        payload.lap_distance_km = parseFloat(document.getElementById('cat_lap_distance_km')?.value) || 0;
+        payload.first_lap_different = document.getElementById('cat_first_lap_different')?.checked || false;
+        payload.first_lap_distance_km = payload.first_lap_different ? (parseFloat(document.getElementById('cat_first_lap_distance_km')?.value) || 0) : null;
+        payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
+    } else {
+        payload.number_of_laps = 1;
+        payload.laps = 1;
+        payload.lap_distance_km = null;
+        payload.first_lap_different = false;
+        payload.first_lap_distance_km = null;
         payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
     }
 
@@ -487,7 +768,9 @@ document.getElementById('category-form')?.addEventListener('submit', async (e) =
             messageEl.style.color = '#16a34a';
             messageEl.textContent = 'Kaydedildi.';
         }
-        resetCategoryForm();
+        setTimeout(() => {
+            closeCategoryModal();
+        }, 150);
         await loadCategories();
         await loadSummary();
         if (window.ApplicationState) await window.ApplicationState.refresh();
@@ -505,7 +788,7 @@ function renderCategories() {
     body.innerHTML = '';
 
     if (categories.length === 0) {
-        body.innerHTML = '<tr><td colspan="7">Henüz kategori yok.</td></tr>';
+        body.innerHTML = '<tr><td colspan="8">Henüz kategori yok.</td></tr>';
         return;
     }
 
@@ -514,6 +797,7 @@ function renderCategories() {
     categories.forEach(cat => {
         const numLapsDisplay = isLap ? (cat.number_of_laps || cat.laps || 1) : '-';
         const distDisplay = cat.total_distance_km ? `${parseFloat(cat.total_distance_km).toFixed(2)} km` : '-';
+        const pointsDisplay = cat.points_scale || cat.points || '-';
 
         const row = document.createElement('tr');
         row.innerHTML = `
@@ -523,6 +807,7 @@ function renderCategories() {
             <td>${cat.start_time || '-'}</td>
             <td>${cat.start_interval}</td>
             <td><span style="display:inline-block;width:14px;height:14px;background:${cat.color};border-radius:3px;"></span></td>
+            <td><span title="${pointsDisplay}">${pointsDisplay.length > 15 ? pointsDisplay.slice(0, 15) + '…' : pointsDisplay}</span></td>
             <td>
                 <button class="btn-edit-category" data-id="${cat.id}">Düzenle</button>
                 <button class="btn-delete-category" data-id="${cat.id}">Sil</button>
@@ -537,6 +822,7 @@ function renderCategories() {
             try {
                 await api(`/api/categories/${btn.dataset.id}`, { method: 'DELETE' });
                 await loadCategories();
+                if (window.ApplicationState) await window.ApplicationState.refresh();
             } catch (e) { await dialogs.alert(e.message); }
         });
     });
@@ -544,8 +830,7 @@ function renderCategories() {
     body.querySelectorAll('.btn-edit-category').forEach(btn => {
         btn.addEventListener('click', () => {
             const cat = categories.find(c => String(c.id) === btn.dataset.id);
-            fillCategoryForm(cat);
-            document.getElementById('category-form').scrollIntoView({ behavior: 'smooth' });
+            openCategoryModal(true, cat);
         });
     });
 }

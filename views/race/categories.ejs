@@ -1,64 +1,8 @@
 <div class="panel">
-    <div class="panel-title category-header">
+    <div class="panel-title category-header" style="display: flex; align-items: center; justify-content: space-between;">
         <span>Kategoriler</span>
+        <button type="button" class="btn btn-primary" id="btn-open-add-category-modal">+ Kategori Ekle</button>
     </div>
-
-    <form id="category-form" class="form-grid" style="margin-bottom:16px;">
-        <input type="hidden" id="cat_edit_id">
-        <div class="form-group">
-            <label>Ad *</label>
-            <input type="text" id="cat_name" required placeholder="ör. Erkekler 19-29">
-        </div>
-        <div class="form-group">
-            <label>Başlangıç Saati</label>
-            <input type="time" id="cat_start_time">
-        </div>
-        <div class="form-group">
-            <label>Başlangıç Aralığı (sn)</label>
-            <input type="number" id="cat_start_interval" min="0" value="0">
-        </div>
-
-        <!-- Lap Race Distance Fields -->
-        <div id="cat_lap_fields_container" style="display:contents;">
-            <div class="form-group" id="cat_laps_group">
-                <label>Tur Sayısı *</label>
-                <input type="number" id="cat_laps" min="1" value="1" required placeholder="ör. 5">
-            </div>
-            <div class="form-group" id="cat_lap_dist_group">
-                <label>Tur Mesafesi (km) *</label>
-                <input type="number" step="0.01" id="cat_lap_distance_km" min="0.01" placeholder="ör. 7.20">
-            </div>
-            <div class="form-group" id="cat_first_lap_diff_group" style="grid-column: span 2;">
-                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:500; margin-top:6px;">
-                    <input type="checkbox" id="cat_first_lap_different"> İlk tur mesafesi farklı
-                </label>
-            </div>
-            <div class="form-group" id="cat_first_lap_dist_group" style="display:none;">
-                <label>İlk Tur Mesafesi (km) *</label>
-                <input type="number" step="0.01" id="cat_first_lap_distance_km" min="0.01" placeholder="ör. 8.40">
-            </div>
-        </div>
-
-        <!-- Total Distance Field (Calculated for Lap Race / Editable for Point-to-Point) -->
-        <div class="form-group" id="cat_total_dist_group">
-            <label>Toplam Mesafe (km) *</label>
-            <input type="number" step="0.01" id="cat_total_distance_km" min="0.01" required placeholder="ör. 36.00">
-        </div>
-
-        <div class="form-group">
-            <label>Renk</label>
-            <input type="color" id="cat_color" value="#4f46e5">
-        </div>
-        <div class="form-group" style="grid-column: span 2;">
-            <label>Notlar</label>
-            <input type="text" id="cat_notes" placeholder="Opsiyonel notlar">
-        </div>
-        <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 8px;">
-            <button type="submit" class="btn btn-primary" id="cat-submit-btn">Kategori Ekle</button>
-            <button type="button" class="btn" id="cat-cancel-edit" style="display:none;">İptal</button>
-            <span id="category-form-mesaj" class="form-mesaj"></span>
-        </div>
-    </form>
 
     <table class="category-table">
         <thead>
@@ -69,11 +13,149 @@
                 <th>Başlangıç</th>
                 <th>Aralık</th>
                 <th>Renk</th>
+                <th>Puanlar</th>
                 <th>İşlemler</th>
             </tr>
         </thead>
         <tbody id="categoryBody">
-            <tr><td colspan="7">Henüz kategori yok.</td></tr>
+            <tr><td colspan="8">Henüz kategori yok.</td></tr>
         </tbody>
     </table>
+</div>
+
+<!-- Modern Category Add/Edit Modal Dialog -->
+<div id="categoryModalOverlay" class="modal-overlay" style="display:none;">
+    <div class="modal-box category-modal">
+        <div class="modal-header">
+            <div>
+                <h3 class="modal-title" id="categoryModalTitle">Kategori Ekle</h3>
+                <p class="modal-subtitle">Kategori bilgilerini belirleyin ve kaydedin.</p>
+            </div>
+            <button type="button" class="modal-close" id="btnCloseCategoryModal" aria-label="Kapat">&times;</button>
+        </div>
+        <form id="category-form" novalidate>
+            <div class="modal-body">
+                <input type="hidden" id="cat_edit_id">
+
+                <!-- SECTION 1: KATEGORİ -->
+                <div class="cat-section">
+                    <div class="cat-section-header">KATEGORİ</div>
+                    <div class="form-grid-modal">
+                        <div class="form-group span-2">
+                            <label for="cat_name">Kategori Adı *</label>
+                            <input type="text" id="cat_name" required placeholder="ör. Erkekler 19-29" class="form-control">
+                            <span class="field-error-msg" id="err_cat_name"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SECTION 2: BAŞLANGIÇ AYARLARI -->
+                <div class="cat-section">
+                    <div class="cat-section-header">BAŞLANGIÇ AYARLARI</div>
+                    <div class="form-grid-modal">
+                        <div class="form-group">
+                            <label for="cat_start_time">Başlangıç Saati</label>
+                            <input type="time" id="cat_start_time" step="1" class="form-control">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="cat_start_interval">Başlangıç Aralığı (sn)</label>
+                            <input type="number" id="cat_start_interval" min="0" value="0" class="form-control">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SECTION 3: MESAFE -->
+                <div class="cat-section">
+                    <div class="cat-section-header">MESAFE</div>
+                    <div class="form-grid-modal compact-distance-grid">
+                        <!-- Lap Race Specific Fields Container -->
+                        <div id="cat_lap_fields_container" class="grid-subcontainer compact-lap-grid">
+                            <div id="cat_laps_group" class="form-group">
+                                <label for="cat_laps">Tur Sayısı *</label>
+                                <input type="number" id="cat_laps" min="1" value="1" placeholder="ör. 5" class="form-control">
+                                <span class="field-error-msg" id="err_cat_laps"></span>
+                            </div>
+
+                            <div id="cat_lap_dist_group" class="form-group">
+                                <label for="cat_lap_distance_km">Tur Mesafesi (km) *</label>
+                                <input type="number" step="0.01" id="cat_lap_distance_km" min="0.01" placeholder="ör. 7.20" class="form-control">
+                                <span class="field-error-msg" id="err_cat_lap_distance_km"></span>
+                            </div>
+
+                            <div id="cat_first_lap_diff_group" class="form-group span-2 compact-checkbox-row">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="cat_first_lap_different">
+                                    <span>İlk tur mesafesi farklı</span>
+                                </label>
+                            </div>
+
+                            <div id="cat_first_lap_dist_group" class="form-group span-2" style="display:none;">
+                                <label for="cat_first_lap_distance_km">İlk Tur Mesafesi (km) *</label>
+                                <input type="number" step="0.01" id="cat_first_lap_distance_km" min="0.01" placeholder="ör. 8.40" class="form-control">
+                                <span class="field-error-msg" id="err_cat_first_lap_distance_km"></span>
+                            </div>
+                        </div>
+
+                        <!-- Total Distance Field -->
+                        <div id="cat_total_dist_group" class="form-group span-2">
+                            <label for="cat_total_distance_km" id="cat_total_distance_label">Toplam Mesafe (km) *</label>
+                            <input type="number" step="0.01" id="cat_total_distance_km" min="0.01" placeholder="ör. 36.00" class="form-control">
+                            <small class="form-text-muted" id="cat_total_dist_hint" style="display:none; margin-top:3px; font-size:0.75rem; color:var(--text-muted);">Tur sayısı ve tur mesafesine göre otomatik hesaplanır.</small>
+                            <span class="field-error-msg" id="err_cat_total_distance_km"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SECTION 4: PUANLAR -->
+                <div class="cat-section">
+                    <div class="cat-section-header flex-header" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <span>PUANLAR</span>
+                        <div class="points-presets">
+                            <button type="button" class="btn-preset" data-preset="25,20,16,14,12,10,8,6,4,2,1">Top 10</button>
+                            <button type="button" class="btn-preset" data-preset="10,8,6,4,2">Top 5</button>
+                            <button type="button" class="btn-preset btn-preset-clear" data-preset="">Temizle</button>
+                        </div>
+                    </div>
+                    <div class="points-config-box-inline" style="background: var(--bg-surface-2, #f8fafc); border: 1px solid var(--border-subtle, #cbd5e1); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label for="cat_points_scale" style="font-size: 0.82rem; font-weight: 500; margin-bottom: 4px; display: block;">Puan Sistemi (Virgülle Ayrılmış)</label>
+                            <input type="text" id="cat_points_scale" placeholder="ör. 25,20,16,14,12,10,8,6,4,2,1" class="form-control points-input">
+                            <small class="form-text-muted points-hint" style="display:block; margin-top:4px; font-size:0.73rem;">Sırasıyla 1., 2., 3... dereceye girenlere verilecek puanlar. Diğer tüm bitirenler 0, DNF/DNS/DQ alanlar boş kalır.</small>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btnApplyPointsModal" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; padding: 6px 14px; font-weight: 600;">
+                                🏆 Puanları Uygula
+                            </button>
+                            <span id="pointsApplyMsg" style="font-size: 0.78rem; font-weight: 600;"></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SECTION 5: RENK VE NOTLAR -->
+                <div class="cat-section">
+                    <div class="cat-section-header">RENK VE NOTLAR</div>
+                    <div class="form-grid-modal compact-color-notes-grid" style="grid-template-columns: 110px 1fr; align-items: center; gap: 12px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label for="cat_color" style="margin-bottom:2px;">Kategori Rengi</label>
+                            <div class="color-picker-row">
+                                <input type="color" id="cat_color" value="#4f46e5" class="color-input" style="height:32px;">
+                            </div>
+                        </div>
+
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label for="cat_notes" style="margin-bottom:2px;">Notlar</label>
+                            <input type="text" id="cat_notes" placeholder="Opsiyonel notlar" class="form-control" style="padding: 5px 10px;">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="category-form-mesaj" class="form-mesaj" style="margin-top:10px;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="cat-cancel-modal">İptal</button>
+                <button type="submit" class="btn btn-primary" id="cat-submit-btn">Kategoriyi Kaydet</button>
+            </div>
+        </form>
+    </div>
 </div>
