@@ -19,7 +19,7 @@ const dialogs = (() => {
 
     function build(iconName, title, message, buttonsHtml) {
         const overlay = document.createElement('div');
-        overlay.className = 'modal-overlay dialog-overlay';
+        overlay.className = 'modal-overlay dialog-overlay active';
         overlay.innerHTML = `
             <div class="modal-box dialog-box">
                 <div class="dialog-header">

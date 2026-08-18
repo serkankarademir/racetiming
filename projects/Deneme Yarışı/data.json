@@ -1,0 +1,54 @@
+{
+  "nextCategoryId": 4,
+  "nextAthleteId": 5,
+  "nextLapId": 1,
+  "categories": [
+    {
+      "id": 1,
+      "name": "Master 40",
+      "sort_order": 0,
+      "number_of_laps": null,
+      "laps": 1,
+      "start_time": null,
+      "start_interval": 0,
+      "color": "#2563eb",
+      "notes": "Test edit notes",
+      "lap_distance_km": null,
+      "first_lap_different": false,
+      "first_lap_distance_km": null,
+      "total_distance_km": 1
+    },
+    {
+      "id": 2,
+      "name": "Master 50",
+      "sort_order": 1,
+      "number_of_laps": null,
+      "laps": 1,
+      "start_time": null,
+      "start_interval": 0,
+      "color": "#16a34a",
+      "notes": "",
+      "lap_distance_km": null,
+      "first_lap_different": false,
+      "first_lap_distance_km": null,
+      "total_distance_km": 1
+    },
+    {
+      "id": 3,
+      "name": "Kadınlar Elite",
+      "sort_order": 2,
+      "number_of_laps": null,
+      "laps": 1,
+      "start_time": null,
+      "start_interval": 0,
+      "color": "#ea580c",
+      "notes": "",
+      "lap_distance_km": null,
+      "first_lap_different": false,
+      "first_lap_distance_km": null,
+      "total_distance_km": 1
+    }
+  ],
+  "athletes": [],
+  "laps": []
+}

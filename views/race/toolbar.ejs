@@ -1,10 +1,124 @@
-<div class="toolbar">
-    <button id="btnNew">Yeni</button>
-    <button id="btnSave">Kaydet</button>
-    <button id="btnSaveAs">Farklı Kaydet</button>
-    <button id="btnCopy">Kopyala</button>
-    <button id="btnBackup">Yedekle</button>
-    <button id="btnShowBackups">Geri Yükle</button>
-    <button id="btnDelete">Sil</button>
-    <a href="/api/export-zip" class="btn btn-success" style="text-decoration:none; display:inline-flex; align-items:center;">ZIP İndir</a>
+<div class="toolbar" style="display: flex; justify-content: space-between; align-items: center; width: 100%; flex-wrap: wrap; gap: 8px;">
+    <div class="toolbar-left-group" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <button id="btnNew" class="btn btn-primary" style="font-weight: 600;">+ Yeni</button>
+        <button id="btnEditRace" class="btn">Düzenle</button>
+        <button id="btnOpenUmut" class="btn">Aç</button>
+        <button id="btnSave" class="btn">Kaydet</button>
+        <button id="btnSaveAs" class="btn">Farklı Kaydet</button>
+        <button id="btnCopy" class="btn">Kopyala</button>
+        <button id="btnBackup" class="btn">Yedekle</button>
+        <button id="btnShowBackups" class="btn">Geri Yükle</button>
+        <button id="btnDelete" class="btn btn-danger">Sil</button>
+    </div>
+    <div class="toolbar-right-group" style="display: flex; align-items: center; gap: 8px;">
+        <button id="btnPublishNow" class="btn btn-warning" style="display: none; font-weight: 600; white-space: nowrap; padding: 6px 12px; font-size: 0.88rem;" title="Henüz yayına gönderilmedi">Yayına Gönder</button>
+        <button id="btnPublish" class="btn btn-publish btn-danger" style="font-weight: 600; padding: 6px 12px; font-size: 0.88rem; display: inline-flex; align-items: center; justify-content: center;">Yayınla</button>
+        <button id="btnPublishSettings" type="button" class="btn btn-danger" title="Yayın Ayarları" aria-label="Yayın Ayarları" style="display: inline-flex; align-items: center; justify-content: center; padding: 6px 10px; font-size: 0.88rem; flex-shrink: 0;">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 16px; height: 16px; pointer-events: none;"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+    </div>
+    <input type="file" id="umutToolbarFileInput" accept=".umut" style="display:none;" />
 </div>
+
+<!-- Modal Dialog: Yayın Ayarları -->
+<div id="publishSettingsModalOverlay" class="modal-overlay" style="display:none; z-index: 10500;">
+    <div class="category-modal pub-settings-modal">
+        <div class="modal-header">
+            <div>
+                <h3 class="modal-title" style="font-size: 1.15rem; font-weight: 700; color: var(--text-primary); margin: 0;">Yayın Ayarları</h3>
+                <p class="modal-subtitle" style="font-size: 0.82rem; color: var(--text-muted); margin: 2px 0 0 0;">Canlı sonuç yayın ayarlarını yapılandırın</p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <div id="modalPubStatusBadge" class="pub-status-badge inactive">
+                    <span class="pub-status-dot"></span>
+                    <span id="modalPubStatusText">Yayın Kapalı</span>
+                </div>
+                <button type="button" class="modal-close" id="btnClosePublishSettingsModal" aria-label="Kapat">&times;</button>
+            </div>
+        </div>
+        <form id="publish-settings-form" onsubmit="return false;">
+            <div class="modal-body" style="padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; max-height: 75vh; overflow-y: auto;">
+                
+                <!-- 1. Yayınlama Modu -->
+                <div class="pub-section-card">
+                    <div class="pub-section-label">📡 Yayınlama Modu</div>
+                    <div class="pub-option-cards">
+                        <label class="pub-option-card" id="card_pub_mode_auto">
+                            <div class="pub-card-header">
+                                <input type="radio" name="pub_mode" value="automatic" id="pub_mode_auto" checked>
+                                <span class="card-title">Tüm verileri otomatik yayınla</span>
+                            </div>
+                            <span class="card-desc">Verileri belirlenen aralıklarla otomatik yayınla</span>
+                        </label>
+                        <label class="pub-option-card" id="card_pub_mode_manual">
+                            <div class="pub-card-header">
+                                <input type="radio" name="pub_mode" value="manual" id="pub_mode_manual">
+                                <span class="card-title">Elle yayınla</span>
+                            </div>
+                            <span class="card-desc">Yayına Gönder butonu ile manuel yayınla</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 2. Yayın Aralığı -->
+                <div class="pub-section-card" id="pubIntervalGroup">
+                    <div class="pub-section-label">⏱ Yayın Aralığı</div>
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <input type="number" id="pub_interval" class="form-control" value="5" min="1" style="width: 100px; text-align: center; font-weight: 600; font-size: 1rem; padding: 6px 10px;">
+                        <span style="font-size: 0.9rem; color: var(--text-primary); font-weight: 500;">saniye</span>
+                    </div>
+                    <span id="err_pub_interval" style="color: var(--danger, #ef4444); font-size: 12px; margin-top: 2px; display: block;"></span>
+                </div>
+
+                <!-- 3. Yayın Lokasyonu -->
+                <div class="pub-section-card">
+                    <div class="pub-section-label">🌐 Yayın Lokasyonu</div>
+                    <div class="pub-option-cards">
+                        <label class="pub-option-card" id="card_pub_dest_localhost">
+                            <div class="pub-card-header">
+                                <input type="radio" name="pub_dest" value="localhost" id="pub_dest_localhost" checked>
+                                <span class="card-title">Localhost</span>
+                            </div>
+                            <span class="card-desc">Yerel bilgisayarda yayın yap</span>
+                        </label>
+                        <label class="pub-option-card" id="card_pub_dest_remote">
+                            <div class="pub-card-header">
+                                <input type="radio" name="pub_dest" value="remote" id="pub_dest_remote">
+                                <span class="card-title">Web Sunucusu</span>
+                            </div>
+                            <span class="card-desc">Harici web adresine yayın gönder</span>
+                        </label>
+                    </div>
+
+                    <!-- Localhost Config -->
+                    <div id="pubLocalhostGroup" style="display: block; margin-top: 6px; padding-top: 10px; border-top: 1px dashed var(--border-subtle);">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <label for="pub_port" style="margin: 0; min-width: 50px; font-weight: 600; color: var(--text-primary);">Port:</label>
+                            <input type="number" id="pub_port" class="form-control" value="4880" min="1" max="65535" style="width: 120px; text-align: center; font-weight: 600;">
+                        </div>
+                        <span id="err_pub_port" style="color: var(--danger, #ef4444); font-size: 12px; margin-top: 4px; display: block;"></span>
+                    </div>
+
+                    <!-- Remote Config -->
+                    <div id="pubRemoteGroup" style="display: none; flex-direction: column; gap: 10px; margin-top: 6px; padding-top: 10px; border-top: 1px dashed var(--border-subtle);">
+                        <div>
+                            <label for="pub_remote_url" style="font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; display: block; color: var(--text-primary);">Web Adresi</label>
+                            <input type="text" id="pub_remote_url" class="form-control" placeholder="https://example.com/api/results/publish">
+                            <span id="err_pub_remote_url" style="color: var(--danger, #ef4444); font-size: 12px; margin-top: 4px; display: block;"></span>
+                        </div>
+                        <div>
+                            <label for="pub_api_key" style="font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; display: block; color: var(--text-primary);">API Anahtarı / Token (Opsiyonel)</label>
+                            <input type="password" id="pub_api_key" class="form-control" placeholder="Gizli API Anahtarı">
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+            <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px; background: var(--bg-surface-2); border-top: 1px solid var(--border-subtle);">
+                <button type="button" class="btn btn-secondary" id="btnCancelPublishSettings" style="min-width: 90px; font-weight: 600;">İptal</button>
+                <button type="button" class="btn btn-primary" id="btnSavePublishSettings" style="min-width: 90px; font-weight: 600;">Kaydet</button>
+            </div>
+        </form>
+    </div>
+</div>
+

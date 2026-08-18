@@ -1,5 +1,7 @@
 // dashboard.js - Race page timing & live board management
 
+const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+
 window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
 var clientTZ = window.clientTZ;
 if (typeof document !== 'undefined') {
@@ -7,13 +9,14 @@ if (typeof document !== 'undefined') {
 }
 
 async function api(path, options = {}) {
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Timezone': clientTZ,
+        ...(options.headers || {})
+    };
     const res = await fetch(path, {
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Timezone': clientTZ,
-            ...(options.headers || {})
-        },
         ...options,
+        headers
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request to ${path} failed`);
@@ -81,14 +84,14 @@ function updateLiveBibPreview() {
 let latestClockState = null;
 let clockAnimFrame = null;
 
-function formatRaceTimeClient(totalSeconds, isTT = false) {
-    if (totalSeconds === null || totalSeconds === undefined) return '-';
+function formatRaceTimeClient(totalSeconds, includeMs = true) {
+    if (totalSeconds === null || totalSeconds === undefined) return "00'00\".000";
     totalSeconds = Math.max(0.0, totalSeconds);
 
     const pad = (n, len = 2) => String(n).padStart(len, '0');
 
-    if (isTT) {
-        const totalMs = Math.floor(totalSeconds * 1000);
+    if (includeMs) {
+        const totalMs = Math.floor(Math.round(totalSeconds * 1000));
         const ms = totalMs % 1000;
         const totalSecs = Math.floor(totalMs / 1000);
         const hours = Math.floor(totalSecs / 3600);
@@ -96,9 +99,9 @@ function formatRaceTimeClient(totalSeconds, isTT = false) {
         const seconds = totalSecs % 60;
 
         if (hours > 0) {
-            return `${hours}h${pad(minutes)}:${pad(seconds)}.${pad(ms, 3)}`;
+            return `${hours}h${pad(minutes)}'${pad(seconds)}".${pad(ms, 3)}`;
         } else {
-            return `${pad(minutes)}:${pad(seconds)}.${pad(ms, 3)}`;
+            return `${pad(minutes)}'${pad(seconds)}".${pad(ms, 3)}`;
         }
     } else {
         const wholeSeconds = Math.floor(totalSeconds);
@@ -119,15 +122,19 @@ function updateClockTick() {
     const el = document.getElementById('stopwatchDisplay');
     if (el && latestClockState) {
         let elapsed = 0;
+        const nowMs = Date.now();
         if (latestClockState.running && latestClockState.start_timestamp) {
             const startMs = new Date(latestClockState.start_timestamp).getTime();
-            const nowMs = Date.now();
-            elapsed = Math.max(0, (nowMs - startMs) / 1000);
+            if (nowMs < startMs) {
+                elapsed = 0.0;
+            } else {
+                elapsed = (nowMs - startMs) / 1000.0;
+            }
         } else {
-            elapsed = latestClockState.elapsed_seconds || 0;
+            elapsed = latestClockState.elapsed_seconds || latestClockState.frozen_elapsed_seconds || 0.0;
         }
 
-        el.textContent = formatRaceTimeClient(elapsed, latestClockState.is_time_trial);
+        el.textContent = formatRaceTimeClient(elapsed, true);
     }
 
     if (latestClockState && latestClockState.running) {
@@ -143,10 +150,18 @@ async function refreshClock() {
         latestClockState = state;
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
-        if (startBtn) startBtn.disabled = state.running;
+        if (startBtn) startBtn.disabled = Boolean(state.running);
         if (stopBtn) stopBtn.disabled = !state.running;
 
-        if (!clockAnimFrame) {
+        if (state.running) {
+            if (!clockAnimFrame) {
+                clockAnimFrame = requestAnimationFrame(updateClockTick);
+            }
+        } else {
+            if (clockAnimFrame) {
+                cancelAnimationFrame(clockAnimFrame);
+                clockAnimFrame = null;
+            }
             updateClockTick();
         }
     } catch (e) { /* no active project */ }
@@ -194,8 +209,11 @@ function openStartModal() {
 
     updateStartModalState(radioToSelect ? radioToSelect.value : 'now');
 
+    modal.classList.add('active');
     modal.style.display = 'flex';
-    document.addEventListener('keydown', handleStartModalKeydown);
+    setTimeout(() => {
+        document.addEventListener('keydown', handleStartModalKeydown);
+    }, 150);
 
     if (lastMode !== 'custom') {
         const startNowRadio = document.getElementById('startModeNow');
@@ -205,11 +223,15 @@ function openStartModal() {
 
 function closeStartModal() {
     const modal = document.getElementById('raceStartOverlay');
-    if (modal) modal.style.display = 'none';
+    if (modal) {
+        modal.classList.remove('active');
+        modal.style.display = 'none';
+    }
     document.removeEventListener('keydown', handleStartModalKeydown);
 }
 
 function handleStartModalKeydown(e) {
+    if (e.target && (e.target.id === 'startBtn' || e.target.closest('#startBtn'))) return;
     if (e.key === 'Enter') {
         e.preventDefault();
         confirmStartRace();
@@ -219,27 +241,58 @@ function handleStartModalKeydown(e) {
     }
 }
 
+let isStartingRace = false;
 async function confirmStartRace() {
-    const checkedRadio = document.querySelector('input[name="startMode"]:checked');
-    const mode = checkedRadio ? checkedRadio.value : 'now';
-    const payload = {};
-
-    sessionStorage.setItem('startRace_lastMode', mode);
-
-    if (mode === 'custom') {
-        const value = document.getElementById('customStartTimeInput').value;
-        if (!value) { await dialogs.alert('Bir başlangıç saati girin.'); return; }
-        payload.custom_start_time = value;
-        sessionStorage.setItem('startRace_lastCustomTime', value);
-    }
-
+    if (isStartingRace) return;
+    isStartingRace = true;
     try {
-        await api('/api/timing/clock/start', { method: 'POST', body: JSON.stringify(payload) });
+        const checkedRadio = document.querySelector('input[name="startMode"]:checked');
+        const mode = checkedRadio ? checkedRadio.value : 'now';
+        const payload = {
+            client_timezone: clientTZ
+        };
+
+        sessionStorage.setItem('startRace_lastMode', mode);
+
+        if (mode === 'custom') {
+            const value = document.getElementById('customStartTimeInput')?.value;
+            if (!value) { 
+                if (typeof dialogs !== 'undefined' && dialogs.alert) {
+                    await dialogs.alert('Bir başlangıç saati girin.');
+                } else {
+                    alert('Bir başlangıç saati girin.');
+                }
+                return; 
+            }
+            payload.custom_start_time = value;
+            sessionStorage.setItem('startRace_lastCustomTime', value);
+        }
+
+        const state = await api('/api/timing/clock/start', { method: 'POST', body: JSON.stringify(payload) });
+        latestClockState = state;
         closeStartModal();
-        refreshClock();
+        
+        if (clockAnimFrame) {
+            cancelAnimationFrame(clockAnimFrame);
+            clockAnimFrame = null;
+        }
+        if (state.running) {
+            clockAnimFrame = requestAnimationFrame(updateClockTick);
+        } else {
+            updateClockTick();
+        }
+
+        await refreshClock();
+        if (typeof loadBoard === 'function') await loadBoard();
         if (window.ApplicationState) await window.ApplicationState.refresh();
     } catch (e) {
-        await dialogs.alert(e.message);
+        if (typeof dialogs !== 'undefined' && dialogs.alert) {
+            await dialogs.alert(e.message || 'Yarış başlatılamadı.');
+        } else {
+            alert(e.message || 'Yarış başlatılamadı.');
+        }
+    } finally {
+        isStartingRace = false;
     }
 }
 
@@ -256,7 +309,7 @@ document.querySelectorAll('input[name="startMode"]').forEach(radio => {
 });
 
 document.getElementById('optionCardNow')?.addEventListener('click', (e) => {
-    if (e.target.tagName !== 'INPUT') {
+    if (e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
         const radio = document.getElementById('startModeNow');
         if (radio) {
             radio.checked = true;
@@ -266,7 +319,7 @@ document.getElementById('optionCardNow')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('optionCardCustom')?.addEventListener('click', (e) => {
-    if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
+    if (e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
         const radio = document.getElementById('startModeCustom');
         if (radio) {
             radio.checked = true;
@@ -277,9 +330,18 @@ document.getElementById('optionCardCustom')?.addEventListener('click', (e) => {
 
 document.getElementById('stopBtn')?.addEventListener('click', async () => {
     if (!await dialogs.confirm('Yarış kronometresi durdurulsun mu? Start tekrar basılana kadar tur kayıtları bu zamanda donacak.')) return;
-    await api('/api/timing/clock/stop', { method: 'POST' });
-    refreshClock();
-    if (window.ApplicationState) await window.ApplicationState.refresh();
+    try {
+        await api('/api/timing/clock/stop', { method: 'POST' });
+        await refreshClock();
+        await loadBoard();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+    } catch (e) {
+        if (typeof dialogs !== 'undefined' && dialogs.alert) {
+            await dialogs.alert('Yarış durdurulurken hata oluştu: ' + e.message);
+        } else {
+            alert('Yarış durdurulurken hata oluştu: ' + e.message);
+        }
+    }
 });
 
 iconizeButton('startBtn', 'play');
@@ -367,7 +429,7 @@ async function applyStatus(bibNumber, status) {
 
 // --- Live Board Table Render & Category Tab Management ---
 let latestBoard = {};
-let activeCategoryTab = localStorage.getItem('race_active_category_tab') || '__all__';
+let activeCategoryTab = null;
 
 function statusRowClass(status, hasTouched, isUnknown) {
     const classes = [];
@@ -375,16 +437,17 @@ function statusRowClass(status, hasTouched, isUnknown) {
     if (status === 'dnf') classes.push('row-dnf');
     else if (status === 'dns') classes.push('row-dns');
     else if (status === 'dq') classes.push('row-dq');
+    else if (status === 'otl') classes.push('row-otl');
     else if (hasTouched) classes.push('row-touched');
     return classes.join(' ');
 }
 
 function getCombinedAllCategoriesGroup() {
-    const combined = { active: [], not_started: [], dnf: [], dns: [], dq: [] };
+    const combined = { active: [], not_started: [], otl: [], dnf: [], dns: [], dq: [] };
 
     Object.keys(latestBoard || {}).forEach(catName => {
         const catData = latestBoard[catName] || {};
-        ['active', 'not_started', 'dnf', 'dns', 'dq'].forEach(key => {
+        ['active', 'not_started', 'otl', 'dnf', 'dns', 'dq'].forEach(key => {
             (catData[key] || []).forEach(athlete => {
                 combined[key].push({
                     ...athlete,
@@ -415,6 +478,14 @@ function getCombinedAllCategoriesGroup() {
         e.category_position = idx + 1;
     });
 
+    // Sort OTL group: latest OTL first (otl_timestamp DESC)
+    combined.otl.sort((a, b) => {
+        const tsA = a.otl_timestamp || 0;
+        const tsB = b.otl_timestamp || 0;
+        if (tsA !== tsB) return tsB - tsA;
+        return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+    });
+
     combined.not_started.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
     combined.dnf.sort((a, b) => (b.lap_count || 0) - (a.lap_count || 0));
     combined.dns.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
@@ -428,6 +499,7 @@ function renderCategoryTable(category, groups) {
     const allRows = [
         ...(groups?.active || []),
         ...(groups?.not_started || []),
+        ...(groups?.otl || []),
         ...(groups?.dnf || []),
         ...(groups?.dns || []),
         ...(groups?.dq || [])
@@ -453,8 +525,6 @@ function renderCategoryTable(category, groups) {
             <span class="col-resizer" data-key="${col.key}"></span>
         </th>`;
     });
-
-    const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
 
     html += `<th class="th-col-settings col-center" style="width:40px;">
         <button type="button" class="btn-col-settings" title="Sütunları Düzenle" aria-label="Sütunları Düzenle">${slidersSvg}</button>
@@ -485,6 +555,8 @@ function renderCategoryTable(category, groups) {
             statusBadgeHtml = '<span class="status-pill status-dns">DNS</span>';
         } else if (e.status === 'dq') {
             statusBadgeHtml = '<span class="status-pill status-dq">DQ</span>';
+        } else if (e.status === 'otl') {
+            statusBadgeHtml = '<span class="status-pill status-otl">OTL</span>';
         } else if (e.lap_count > 0) {
             statusBadgeHtml = '<span class="status-pill status-active">Yarışta</span>';
         }
@@ -496,7 +568,7 @@ function renderCategoryTable(category, groups) {
             let val = '-';
             switch (col.key) {
                 case 'category_position':
-                    val = e.category_position ?? '-';
+                    val = e.status === 'otl' ? 'OTL' : (e.category_position ?? '-');
                     break;
                 case 'bib_number':
                     val = `<strong>${e.bib_number}</strong>${flagHtml}`;
@@ -517,7 +589,7 @@ function renderCategoryTable(category, groups) {
                     val = e.category_name || '-';
                     break;
                 case 'lap_count':
-                    val = e.lap_count ?? 0;
+                    val = e.lap_count != null && e.lap_count !== '' ? e.lap_count : (e.status === 'otl' ? '-' : 0);
                     break;
                 case 'elapsed_time':
                     val = e.elapsed_time || '-';
@@ -640,9 +712,18 @@ function renderCategoryTabs(categoryNames) {
 
     const allTabKeys = ['__all__', ...categoryNames];
 
-    if (!activeCategoryTab || !allTabKeys.includes(activeCategoryTab)) {
+    // Initial page load: select the first category.
+    // Subsequent data updates / timer ticks: preserve whatever the user has chosen.
+    if (activeCategoryTab === null || activeCategoryTab === undefined) {
+        activeCategoryTab = categoryNames.length > 0 ? categoryNames[0] : '__all__';
+    } else if (activeCategoryTab === '__all__') {
+        // User selected "Tüm Sporcular" / Genel Sıralama: PRESERVED
         activeCategoryTab = '__all__';
-        localStorage.setItem('race_active_category_tab', activeCategoryTab);
+    } else if (categoryNames.includes(activeCategoryTab)) {
+        // User selected category: PRESERVED
+    } else {
+        // Only if category is deleted/invalid, fall back to first category
+        activeCategoryTab = categoryNames.length > 0 ? categoryNames[0] : '__all__';
     }
 
     let tabsHtml = `<button type="button" class="category-tab ${activeCategoryTab === '__all__' ? 'active' : ''}" data-category="__all__">
@@ -703,7 +784,6 @@ function renderCategoryTabs(categoryNames) {
 function selectCategoryTab(catName) {
     if (activeCategoryTab === catName) return;
     activeCategoryTab = catName;
-    localStorage.setItem('race_active_category_tab', activeCategoryTab);
 
     const container = document.getElementById('categoryBreakdownsContainer');
     if (container) {
@@ -718,7 +798,10 @@ function selectCategoryTab(catName) {
 }
 
 function navigateCategory(direction) {
-    const categoryNames = Object.keys(latestBoard || {});
+    const definedCatNames = (dashboardCategoriesList || []).map(c => c.name);
+    const boardKeys = Object.keys(latestBoard || {});
+    const extraCatNames = boardKeys.filter(k => !definedCatNames.includes(k));
+    const categoryNames = [...definedCatNames, ...extraCatNames];
     const allTabKeys = ['__all__', ...categoryNames];
     if (allTabKeys.length <= 1) return;
 
@@ -743,7 +826,10 @@ function renderDashboardView(resetScroll = false) {
     const container = document.getElementById('categoryBreakdownsContainer');
     const tabsNav = document.getElementById('categoryTabsNav');
     const appContentEl = document.querySelector('.app-content');
-    const categoryNames = Object.keys(latestBoard || {});
+    const definedCatNames = (dashboardCategoriesList || []).map(c => c.name);
+    const boardKeys = Object.keys(latestBoard || {});
+    const extraCatNames = boardKeys.filter(k => !definedCatNames.includes(k));
+    const categoryNames = [...definedCatNames, ...extraCatNames];
 
     let tableScrollTop = 0;
     let tableScrollLeft = 0;
@@ -862,11 +948,40 @@ function attachContextMenuHandlers() {
     document.querySelectorAll('#categoryBreakdownsContainer tbody tr[data-athlete-id]').forEach(row => {
         row.addEventListener('contextmenu', (e) => {
             e.preventDefault();
+            e.stopPropagation();
             contextTargetRow = row;
             const menu = document.getElementById('athleteContextMenu');
-            menu.style.left = `${e.pageX}px`;
-            menu.style.top = `${e.pageY}px`;
+            if (!menu) return;
+
+            // Display initially hidden to calculate dimensions accurately
             menu.style.display = 'block';
+            menu.style.visibility = 'hidden';
+
+            const menuWidth = menu.offsetWidth || 190;
+            const menuHeight = menu.offsetHeight || 280;
+
+            const vpWidth = window.innerWidth;
+            const vpHeight = window.innerHeight;
+
+            const clientX = e.clientX;
+            const clientY = e.clientY;
+
+            // Position X (Horizontal)
+            let posX = clientX;
+            if (clientX + menuWidth > vpWidth - 10) {
+                posX = Math.max(10, clientX - menuWidth);
+            }
+
+            // Position Y (Vertical)
+            let posY = clientY;
+            if (clientY + menuHeight > vpHeight - 10) {
+                posY = Math.max(10, clientY - menuHeight);
+            }
+
+            menu.style.maxHeight = `calc(100vh - 20px)`;
+            menu.style.left = `${posX}px`;
+            menu.style.top = `${posY}px`;
+            menu.style.visibility = 'visible';
         });
     });
 }
@@ -876,12 +991,26 @@ document.addEventListener('click', () => {
     if (menu) menu.style.display = 'none';
 });
 
+window.addEventListener('resize', () => {
+    const menu = document.getElementById('athleteContextMenu');
+    if (menu) menu.style.display = 'none';
+});
+
+window.addEventListener('scroll', () => {
+    const menu = document.getElementById('athleteContextMenu');
+    if (menu) menu.style.display = 'none';
+}, true);
+
 document.getElementById('ctxAddLap')?.addEventListener('click', () => {
     if (!contextTargetRow) return;
     document.getElementById('manualLapTitle').textContent = `Tur Ekle - Numara ${contextTargetRow.dataset.bib}`;
     document.getElementById('manualLapTimeInput').value = '';
-    document.getElementById('manualLapOverlay').dataset.bib = contextTargetRow.dataset.bib;
-    document.getElementById('manualLapOverlay').style.display = 'flex';
+    const ov = document.getElementById('manualLapOverlay');
+    if (ov) {
+        ov.dataset.bib = contextTargetRow.dataset.bib;
+        ov.classList.add('active');
+        ov.style.display = 'flex';
+    }
 });
 
 document.getElementById('ctxRemoveLap')?.addEventListener('click', async () => {
@@ -913,6 +1042,11 @@ document.getElementById('ctxSetDq')?.addEventListener('click', () => {
     applyStatus(contextTargetRow.dataset.bib, 'dq');
 });
 
+document.getElementById('ctxSetOtl')?.addEventListener('click', () => {
+    if (!contextTargetRow) return;
+    applyStatus(contextTargetRow.dataset.bib, 'otl');
+});
+
 document.getElementById('ctxResetStatus')?.addEventListener('click', () => {
     if (!contextTargetRow) return;
     applyStatus(contextTargetRow.dataset.bib, 'registered');
@@ -924,8 +1058,12 @@ document.getElementById('ctxSwapIdentity')?.addEventListener('click', () => {
     const fullName = contextTargetRow.dataset.fullName;
     document.getElementById('swapSourceAthleteText').value = `#${bib} - ${fullName}`;
     document.getElementById('swapTargetBibInput').value = '';
-    document.getElementById('swapIdentityOverlay').dataset.sourceBib = bib;
-    document.getElementById('swapIdentityOverlay').style.display = 'flex';
+    const ov = document.getElementById('swapIdentityOverlay');
+    if (ov) {
+        ov.dataset.sourceBib = bib;
+        ov.classList.add('active');
+        ov.style.display = 'flex';
+    }
 });
 
 // --- Manual Lap Entry Tabs & Confirm ---
@@ -953,7 +1091,11 @@ if (tabOptionClock && tabOptionElapsed) {
 }
 
 function closeManualLapModal() {
-    document.getElementById('manualLapOverlay').style.display = 'none';
+    const ov = document.getElementById('manualLapOverlay');
+    if (ov) {
+        ov.classList.remove('active');
+        ov.style.display = 'none';
+    }
 }
 
 document.getElementById('btnCancelManualLap')?.addEventListener('click', closeManualLapModal);
@@ -981,7 +1123,10 @@ document.getElementById('btnConfirmManualLap')?.addEventListener('click', async 
 // --- Swap Athlete Identity Modal ---
 function closeSwapIdentityModal() {
     const overlay = document.getElementById('swapIdentityOverlay');
-    if (overlay) overlay.style.display = 'none';
+    if (overlay) {
+        overlay.classList.remove('active');
+        overlay.style.display = 'none';
+    }
 }
 
 document.getElementById('btnCancelSwapIdentity')?.addEventListener('click', closeSwapIdentityModal);

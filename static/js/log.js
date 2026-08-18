@@ -11,13 +11,14 @@ if (typeof document !== 'undefined') {
 }
 
 async function api(path, options = {}) {
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Timezone': clientTZ,
+        ...(options.headers || {})
+    };
     const res = await fetch(path, {
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Timezone': clientTZ,
-            ...(options.headers || {})
-        },
-        ...options
+        ...options,
+        headers
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request to ${path} failed`);
@@ -221,12 +222,18 @@ function openEditLapModal(lapId, rawTime) {
     const inp = document.getElementById('editLapTimeInput');
     if (inp) inp.value = rawTime;
     const ov = document.getElementById('editLapOverlay');
-    if (ov) ov.style.display = 'flex';
+    if (ov) {
+        ov.classList.add('active');
+        ov.style.display = 'flex';
+    }
 }
 
 function closeEditLapModal() {
     const ov = document.getElementById('editLapOverlay');
-    if (ov) ov.style.display = 'none';
+    if (ov) {
+        ov.classList.remove('active');
+        ov.style.display = 'none';
+    }
 }
 
 document.getElementById('btnCloseEditLapModal')?.addEventListener('click', closeEditLapModal);

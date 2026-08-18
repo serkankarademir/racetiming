@@ -54,8 +54,7 @@ const ColumnManager = (function () {
             { key: 'laps_completed', label: 'Tur', width: 60, visible: true },
             { key: 'adjusted_time', label: 'Süre', width: 110, visible: true, align: 'right' },
             { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
-            { key: 'avg_speed', label: 'Ort. Hız.', width: 85, visible: true, align: 'right' },
-            { key: 'points', label: 'Puan', width: 70, visible: true, align: 'center' }
+            { key: 'avg_speed', label: 'Ort. Hız.', width: 85, visible: true, align: 'right' }
         ]
     };
 
@@ -434,7 +433,7 @@ const ColumnManager = (function () {
             'raw_time',
             'corrected_time', 'passage_time',
             'status',
-            'birth_year', 'athlete_start_time', 'chip_number', 'chip_id', 'points'
+            'birth_year', 'athlete_start_time', 'chip_number', 'chip_id'
         ];
         return centeredKeys.includes(key) ? 'col-center' : 'col-left';
     }

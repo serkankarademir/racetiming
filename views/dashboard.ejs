@@ -14,7 +14,7 @@
         </div>
 
         <div class="stopwatch-compact-container">
-            <div id="stopwatchDisplay" class="stopwatch-display">00:00:00</div>
+            <div id="stopwatchDisplay" class="stopwatch-display">00'00".000</div>
             <div class="stopwatch-controls">
                 <button id="startBtn" class="btn btn-success">Başlat</button>
                 <button id="stopBtn" class="btn btn-warning">Durdur</button>
@@ -55,26 +55,26 @@
         </div>
         <div class="modal-body">
             <div class="start-option-card" id="optionCardNow">
-                <label class="radio-label">
+                <div class="radio-wrapper">
                     <input type="radio" name="startMode" id="startModeNow" value="now" checked>
-                    <div class="radio-content">
-                        <div class="option-header"><span class="option-icon">▶</span> Hemen Başlat</div>
-                        <div class="option-desc">Bilgisayarın mevcut saatini yarış başlangıç saati olarak kullan.</div>
-                    </div>
-                </label>
+                </div>
+                <div class="radio-content">
+                    <label for="startModeNow" class="option-header" style="cursor: pointer;"><span class="option-icon">▶</span> Hemen Başlat</label>
+                    <div class="option-desc">Bilgisayarın mevcut saatini yarış başlangıç saati olarak kullan.</div>
+                </div>
             </div>
             <div class="start-option-card" id="optionCardCustom">
-                <label class="radio-label">
+                <div class="radio-wrapper">
                     <input type="radio" name="startMode" id="startModeCustom" value="custom">
-                    <div class="radio-content">
-                        <div class="option-header"><span class="option-icon">🕒</span> Gerçek Start Saatini Kullan</div>
-                        <div class="custom-time-block">
-                            <label for="customStartTimeInput" class="input-label">Start Saati</label>
-                            <input type="time" id="customStartTimeInput" step="1" class="form-control time-input" disabled>
-                        </div>
-                        <div class="option-desc">Girilen start saatinden bilgisayar saatine kadar geçen süre otomatik olarak hesaplanır.</div>
+                </div>
+                <div class="radio-content">
+                    <label for="startModeCustom" class="option-header" style="cursor: pointer;"><span class="option-icon">🕒</span> Kronometreyi gerçek start saatinde başlat</label>
+                    <div class="custom-time-block">
+                        <label for="customStartTimeInput" class="input-label">Gerçek Start Saati</label>
+                        <input type="time" id="customStartTimeInput" step="1" class="form-control time-input" disabled>
                     </div>
-                </label>
+                    <div class="option-desc">Girilen gerçek start saatine göre kronometre gelecekte ise start anında başlar, geçmişte ise geçen süreyi hesaplar.</div>
+                </div>
             </div>
         </div>
         <div class="modal-footer">
@@ -92,6 +92,7 @@
     <div class="context-menu-item" id="ctxSetDnf"><span class="icon">🚫</span> DNF İşaretle</div>
     <div class="context-menu-item" id="ctxSetDns"><span class="icon">⚠️</span> DNS İşaretle</div>
     <div class="context-menu-item" id="ctxSetDq"><span class="icon">⛔</span> DQ İşaretle</div>
+    <div class="context-menu-item" id="ctxSetOtl"><span class="icon">⏱️</span> OTL İşaretle</div>
     <div class="context-menu-item" id="ctxResetStatus"><span class="icon">🔄</span> Durumu Kaldır</div>
     <div class="context-menu-divider"></div>
     <div class="context-menu-item" id="ctxSwapIdentity"><span class="icon">🔀</span> Sporcu Kimliğini Değiştir</div>

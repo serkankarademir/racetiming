@@ -8,7 +8,19 @@
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="stylesheet" href="/static/css/race_manager.css">
     <script src="/static/js/icons.js"></script>
+    <script>
+        (function() {
+            try {
+                var tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+                if (tz) {
+                    window.clientTZ = tz;
+                    document.cookie = 'app_timezone=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; SameSite=Lax';
+                }
+            } catch (e) {}
+        })();
+    </script>
     <script src="/static/js/dialogs.js"></script>
+    <script src="/static/js/report-filename.js"></script>
     <script src="/static/js/column-manager.js"></script>
 </head>
 <body>

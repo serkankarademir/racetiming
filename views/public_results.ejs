@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Canlı Sonuçlar - <%= typeof activeConfig !== 'undefined' && activeConfig ? activeConfig.name : 'Yarış Yönetim Sistemi' %></title>
+    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="/static/js/icons.js"></script>
+    <script>
+        (function() {
+            try {
+                var tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+                if (tz) {
+                    window.clientTZ = tz;
+                    document.cookie = 'app_timezone=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; SameSite=Lax';
+                }
+            } catch (e) {}
+        })();
+    </script>
+    <script src="/static/js/report-filename.js"></script>
+    <script src="/static/js/column-manager.js"></script>
+    <style>
+        body { background: var(--bg-base); color: var(--text-primary); margin: 0; padding: 0; font-family: var(--font-sans); }
+        .public-header { background: var(--bg-surface-1); border-bottom: 1px solid var(--border-subtle); padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+        .public-title-group { display: flex; align-items: center; gap: 16px; }
+        .public-logo { max-height: 48px; max-width: 120px; object-fit: contain; }
+        .public-race-title { font-size: 1.25rem; font-weight: 700; color: var(--text-primary); margin: 0; }
+        .public-race-sub { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
+        .public-status-badge { background: #16a34a; color: #fff; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 4px; }
+        .public-status-dot { width: 6px; height: 6px; background: #fff; border-radius: 50%; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 0.3; } 50% { opacity: 1; } 100% { opacity: 0.3; } }
+        .public-body { max-width: 1400px; margin: 0 auto; padding: 20px; }
+        .public-offline-card { text-align: center; padding: 60px 20px; background: var(--bg-surface-1); border: 1px solid var(--border-subtle); border-radius: 12px; margin-top: 40px; }
+        .public-offline-icon { width: 64px; height: 64px; color: var(--text-muted); margin-bottom: 16px; }
+    </style>
+</head>
+<body>
+    <header class="public-header">
+        <div class="public-title-group">
+            <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_left) { %>
+                <img src="<%= activeConfig.logo_left %>" alt="Logo Sol" class="public-logo" />
+            <% } %>
+            <div>
+                <h1 class="public-race-title"><%= (typeof activeConfig !== 'undefined' && activeConfig) ? activeConfig.name : 'Canlı Yarış Sonuçları' %></h1>
+                <div class="public-race-sub">
+                    <% if (typeof isPublished !== 'undefined' && isPublished) { %>
+                        <span class="public-status-badge"><span class="public-status-dot"></span> CANLI YAYIN</span>
+                    <% } else { %>
+                        <span style="color: #dc2626; font-size: 12px; font-weight: 600;">Yayın Kapalı</span>
+                    <% } %>
+                    <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.race_date) { %> • <%= activeConfig.race_date %><% } %>
+                </div>
+            </div>
+        </div>
+        <div>
+            <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_right) { %>
+                <img src="<%= activeConfig.logo_right %>" alt="Logo Sağ" class="public-logo" />
+            <% } %>
+        </div>
+    </header>
+
+    <div class="public-body">
+        <% if (typeof isPublished === 'undefined' || !isPublished) { %>
+            <div class="public-offline-card">
+                <svg class="public-offline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                </svg>
+                <h2 style="font-size:1.2rem; font-weight:600; margin:0 0 8px 0;">Yayın Aktif Değil</h2>
+                <p style="color:var(--text-muted); margin:0;">Yarış sonuçları yayını şu anda kapalıdır. Yayın başlatıldığında canlı sonuçlar bu sayfada görüntülenecektir.</p>
+            </div>
+        <% } else { %>
+            <div class="results-page-container" style="padding:0;">
+                <div class="results-toolbar">
+                    <div class="toolbar-left-group">
+                        <select id="view-select" class="results-view-select" title="Görünüm Modu">
+                            <option value="category">Kategoriye Göre</option>
+                            <option value="overall">Genel</option>
+                            <option value="team">Takıma Göre</option>
+                            <option value="fastest">En Hızlı Turlar</option>
+                        </select>
+                        <select id="results-filter-category" class="results-view-select" title="Kategori" style="min-width: 140px;">
+                            <option value="">Tüm Kategoriler</option>
+                        </select>
+                        <select id="results-filter-team" class="results-view-select" title="Takım" style="min-width: 140px;">
+                            <option value="">Tüm Takımlar</option>
+                        </select>
+                    </div>
+
+                    <div class="results-export-actions">
+                        <button type="button" class="btn btn-sm btn-export" id="btn-podium" title="Podyum">
+                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M8 21h8m-4-4v4M6 4h12v4a6 6 0 0 1-12 0V4z"/>
+                                <path d="M6 6H3a2 2 0 0 0 0 4h3m12-4h3a2 2 0 0 1 0 4h-3"/>
+                            </svg>
+                            <span>Podyum</span>
+                        </button>
+                        <a class="btn btn-sm btn-export" id="link-export-xlsx" href="#" title="Excel Dışa Aktar">
+                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                            <span>Excel</span>
+                        </a>
+                        <a class="btn btn-sm btn-export" id="link-export-pdf" href="#" title="PDF Dışa Aktar">
+                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="16 13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><path d="M10 9H8"/></svg>
+                            <span>PDF</span>
+                        </a>
+                    </div>
+                </div>
+
+                <div id="resultsCategoryTabsBar" class="category-tabs-bar sticky-tabs-bar" style="display: none;">
+                    <div id="resultsCategoryTabsWrapper" class="category-tabs-wrapper"></div>
+                </div>
+
+                <div id="results-table-scroll-container" class="results-table-scroll-container">
+                    <div id="results-container"></div>
+                </div>
+            </div>
+            <script>
+                window.IS_PUBLIC_VIEW = true;
+            </script>
+            <script src="/static/js/sonuclar.js"></script>
+        <% } %>
+    </div>
+</body>
+</html>

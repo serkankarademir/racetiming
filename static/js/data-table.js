@@ -3,6 +3,21 @@
 // Search/filter stay the caller's responsibility (usually a server query);
 // this component only renders whatever row array it's given.
 
+function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+if (typeof window !== 'undefined') {
+    window.escapeHtml = escapeHtml;
+}
+
+const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
+
 function createDataTable(container, { pageKey, columns: baseColumns, getRows, rowActions, rowClass }) {
     // columns: [{ key, label, width (px, optional), render(row, index) -> string (optional) }]
     // getRows(): () => array of row objects currently loaded
@@ -73,8 +88,6 @@ function createDataTable(container, { pageKey, columns: baseColumns, getRows, ro
             </th>`;
         });
 
-        const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
-
         if (rowActions) {
             html += `<th class="th-actions col-center" style="width:110px;">
                 <span>İşlemler</span>
@@ -98,9 +111,11 @@ function createDataTable(container, { pageKey, columns: baseColumns, getRows, ro
             const cls = rowClass ? rowClass(row) : '';
             html += `<tr${cls ? ` class="${cls}"` : ''}>`;
             columns.forEach(col => {
-                const value = col.render ? col.render(row, index) : (row[col.key] ?? '-');
+                const rawVal = row[col.key] ?? '-';
+                const cellVal = col.render ? col.render(row, index) : escapeHtml(String(rawVal));
+                const titleVal = escapeHtml(String(rawVal));
                 const alignClass = window.ColumnManager ? window.ColumnManager.getColAlignClass(col.key) : 'col-left';
-                html += `<td class="${alignClass}" title="${String(value).replace(/"/g, '&quot;')}">${value}</td>`;
+                html += `<td class="${alignClass}" title="${titleVal}">${cellVal}</td>`;
             });
             if (rowActions) {
                 html += `<td class="td-actions col-center">${rowActions(row)}</td>`;

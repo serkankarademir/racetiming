@@ -13,12 +13,11 @@
                 <th>Başlangıç</th>
                 <th>Aralık</th>
                 <th>Renk</th>
-                <th>Puanlar</th>
                 <th>İşlemler</th>
             </tr>
         </thead>
         <tbody id="categoryBody">
-            <tr><td colspan="8">Henüz kategori yok.</td></tr>
+            <tr><td colspan="7">Henüz kategori yok.</td></tr>
         </tbody>
     </table>
 </div>
@@ -107,32 +106,7 @@
                     </div>
                 </div>
 
-                <!-- SECTION 4: PUANLAR -->
-                <div class="cat-section">
-                    <div class="cat-section-header flex-header" style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <span>PUANLAR</span>
-                        <div class="points-presets">
-                            <button type="button" class="btn-preset" data-preset="25,20,16,14,12,10,8,6,4,2,1">Top 10</button>
-                            <button type="button" class="btn-preset" data-preset="10,8,6,4,2">Top 5</button>
-                            <button type="button" class="btn-preset btn-preset-clear" data-preset="">Temizle</button>
-                        </div>
-                    </div>
-                    <div class="points-config-box-inline" style="background: var(--bg-surface-2, #f8fafc); border: 1px solid var(--border-subtle, #cbd5e1); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
-                        <div class="form-group" style="margin-bottom:0;">
-                            <label for="cat_points_scale" style="font-size: 0.82rem; font-weight: 500; margin-bottom: 4px; display: block;">Puan Sistemi (Virgülle Ayrılmış)</label>
-                            <input type="text" id="cat_points_scale" placeholder="ör. 25,20,16,14,12,10,8,6,4,2,1" class="form-control points-input">
-                            <small class="form-text-muted points-hint" style="display:block; margin-top:4px; font-size:0.73rem;">Sırasıyla 1., 2., 3... dereceye girenlere verilecek puanlar. Diğer tüm bitirenler 0, DNF/DNS/DQ alanlar boş kalır.</small>
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
-                            <button type="button" class="btn btn-secondary btn-sm" id="btnApplyPointsModal" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; padding: 6px 14px; font-weight: 600;">
-                                🏆 Puanları Uygula
-                            </button>
-                            <span id="pointsApplyMsg" style="font-size: 0.78rem; font-weight: 600;"></span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- SECTION 5: RENK VE NOTLAR -->
+                <!-- SECTION 4: RENK VE NOTLAR -->
                 <div class="cat-section">
                     <div class="cat-section-header">RENK VE NOTLAR</div>
                     <div class="form-grid-modal compact-color-notes-grid" style="grid-template-columns: 110px 1fr; align-items: center; gap: 12px;">

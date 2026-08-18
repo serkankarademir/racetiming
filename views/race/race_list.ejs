@@ -1,7 +1,13 @@
 <div class="panel">
-    <div class="panel-title">Yarış Aç</div>
+    <div class="panel-title" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>Yarış Aç</span>
+        <button id="btnOpenUmutFile" class="btn btn-sm btn-primary" style="font-size:12px; padding:4px 10px;">
+            <i class="icon-folder"></i> Dosyadan Aç (.umut)
+        </button>
+    </div>
+    <input type="file" id="umutFileInput" accept=".umut" style="display:none;" />
     <table class="tablo" style="margin-bottom:10px;">
-        <thead><tr><th>Ad</th><th></th></tr></thead>
+        <thead><tr><th>Ad / Dosya</th><th></th></tr></thead>
         <tbody id="raceList">
             <tr><td colspan="2">Henüz yarış yok - oluşturmak için Yeni'yi kullanın.</td></tr>
         </tbody>

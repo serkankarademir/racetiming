@@ -6,11 +6,14 @@
                     <span id="statusAthleteCount">Toplam Sporcu: <%= (typeof appState !== 'undefined' && appState) ? appState.totalAthletes : 0 %></span>
                     <span id="statusCategoryCount">Kategori: <%= (typeof appState !== 'undefined' && appState) ? appState.totalCategories : 0 %></span>
                 </div>
-                <div class="statusbar-zoom" id="appZoomWidget">
-                    <button type="button" class="zoom-btn" id="btnAppZoomOut" title="Küçült (-5%)">-</button>
-                    <input type="range" id="appZoomRangeInput" min="50" max="150" step="5" value="100" class="zoom-slider">
-                    <button type="button" class="zoom-btn" id="btnAppZoomIn" title="Büyüt (+5%)">+</button>
-                    <span id="appZoomPercentDisplay" class="zoom-text">100%</span>
+                <div class="statusbar-right" style="display: flex; align-items: center; gap: 16px; margin-left: auto;">
+                    <span id="statusPublishWidget" style="display: inline-flex; align-items: center; gap: 6px;"><span class="statusbar-dot pub-inactive" id="statusPublishDot" style="background-color: #ef4444; margin-right: 0;"></span><span id="statusPublishText" style="color: #ef4444; font-weight: 600;">Yayın Kapalı</span></span>
+                    <div class="statusbar-zoom" id="appZoomWidget">
+                        <button type="button" class="zoom-btn" id="btnAppZoomOut" title="Küçült (-5%)">-</button>
+                        <input type="range" id="appZoomRangeInput" min="50" max="150" step="5" value="100" class="zoom-slider">
+                        <button type="button" class="zoom-btn" id="btnAppZoomIn" title="Büyüt (+5%)">+</button>
+                        <span id="appZoomPercentDisplay" class="zoom-text">100%</span>
+                    </div>
                 </div>
             </footer>
         </div>

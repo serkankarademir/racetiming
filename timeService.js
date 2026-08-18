@@ -1,34 +1,37 @@
 export class TimeService {
-    static _timeZone = null;
-
     /**
-     * Gets the system/operating system's local timezone automatically.
-     * Respects process.env.TZ if set, otherwise uses Intl.DateTimeFormat().
+     * Validates an IANA timezone string. Returns the timezone string if valid, or null.
      */
-    static getTimeZone() {
-        if (!this._timeZone) {
-            try {
-                this._timeZone = process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-            } catch (e) {
-                this._timeZone = 'UTC';
-            }
+    static validateTimeZone(tz) {
+        if (!tz || typeof tz !== 'string') return null;
+        try {
+            Intl.DateTimeFormat(undefined, { timeZone: tz });
+            return tz;
+        } catch (e) {
+            return null;
         }
-        return this._timeZone;
     }
 
     /**
-     * Set explicit timezone (for testing or client request context).
+     * Resolves a timezone safely. Prefers explicit valid timezone parameter,
+     * then process.env.TZ, then system default, or 'UTC'.
+     */
+    static getTimeZone(explicitTz = null) {
+        const valid = this.validateTimeZone(explicitTz);
+        if (valid) return valid;
+        
+        try {
+            return process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        } catch (e) {
+            return 'UTC';
+        }
+    }
+
+    /**
+     * Kept for backward compatibility.
      */
     static setTimeZone(tz) {
-        if (tz && typeof tz === 'string') {
-            try {
-                // Verify valid timezone
-                Intl.DateTimeFormat(undefined, { timeZone: tz });
-                this._timeZone = tz;
-            } catch (e) {
-                // Invalid timezone string, retain existing
-            }
-        }
+        // Request-safe architecture avoids mutating global state
     }
 
     /**
@@ -123,7 +126,7 @@ export class TimeService {
      */
     static getTimeZoneOffsetString(dateInput = null, tz = null) {
         const d = this.parseDateInput(dateInput);
-        const timeZone = tz || this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
 
         try {
             const tzFormatter = new Intl.DateTimeFormat('en-US', {
@@ -161,14 +164,13 @@ export class TimeService {
 
     /**
      * Returns timezone-aware ISO string with offset for a given date (or now).
-     * Example: 2026-08-04T14:32:15.123+03:00
      */
-    static formatISO(dateInput = null) {
+    static formatISO(dateInput = null, tz = null) {
         const d = this.parseDateInput(dateInput);
-        const tz = this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
         
         const formatter = new Intl.DateTimeFormat('en-CA', {
-            timeZone: tz,
+            timeZone: timeZone,
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
@@ -179,7 +181,7 @@ export class TimeService {
             hour12: false
         });
 
-        const offsetStr = this.getTimeZoneOffsetString(d, tz);
+        const offsetStr = this.getTimeZoneOffsetString(d, timeZone);
         const parts = formatter.formatToParts(d);
         const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
         
@@ -197,20 +199,18 @@ export class TimeService {
 
     /**
      * Formats date to local YYYY-MM-DD HH:mm:ss TimeZone format for log entries.
-     * Example: "2026-08-04 14:32:15 Europe/Istanbul"
      */
-    static formatLogTimestamp(dateInput = null) {
+    static formatLogTimestamp(dateInput = null, tz = null) {
         const d = this.parseDateInput(dateInput);
-        const tz = this.getTimeZone();
-        const dateStr = this.formatDateTimeStr(d);
-        return `${dateStr} ${tz}`;
+        const timeZone = this.getTimeZone(tz);
+        const dateStr = this.formatDateTimeStr(d, timeZone);
+        return `${dateStr} ${timeZone}`;
     }
 
     /**
      * Formats any date input into dd/MM/yyyy format.
-     * Example: "16/08/2026"
      */
-    static formatDisplayDate(dateInput) {
+    static formatDisplayDate(dateInput, tz = null) {
         if (!dateInput || dateInput === '-') return '-';
         if (typeof dateInput === 'string') {
             const str = dateInput.trim();
@@ -233,24 +233,24 @@ export class TimeService {
         }
         const d = this.parseDateInput(dateInput);
         if (isNaN(d.getTime())) return String(dateInput);
-        const tz = this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
         const formatter = new Intl.DateTimeFormat('en-GB', {
-            timeZone: tz,
+            timeZone: timeZone,
             day: '2-digit',
             month: '2-digit',
             year: 'numeric'
         });
-        return formatter.format(d); // "16/08/2026"
+        return formatter.format(d);
     }
 
     /**
      * Formats date to dd/MM/yyyy HH:mm:ss in local system timezone.
      */
-    static formatDateTimeStr(dateInput = null) {
+    static formatDateTimeStr(dateInput = null, tz = null) {
         const d = this.parseDateInput(dateInput);
-        const tz = this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
         const formatter = new Intl.DateTimeFormat('en-CA', {
-            timeZone: tz,
+            timeZone: timeZone,
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
@@ -269,18 +269,18 @@ export class TimeService {
     /**
      * Formats date to dd/MM/yyyy in local system timezone.
      */
-    static formatDateStr(dateInput = null) {
-        return this.formatDisplayDate(dateInput);
+    static formatDateStr(dateInput = null, tz = null) {
+        return this.formatDisplayDate(dateInput, tz);
     }
 
     /**
      * Formats date to HH:mm:ss in local system timezone.
      */
-    static formatTimeStr(dateInput = null, includeSeconds = true) {
+    static formatTimeStr(dateInput = null, includeSeconds = true, tz = null) {
         const d = this.parseDateInput(dateInput);
-        const tz = this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
         const opts = {
-            timeZone: tz,
+            timeZone: timeZone,
             hour: '2-digit',
             minute: '2-digit',
             hour12: false
@@ -293,21 +293,32 @@ export class TimeService {
 
     /**
      * Converts a custom start time string (e.g., "14:45:00" or "14:45") entered in local time zone
-     * into a timezone-aware Date object for today in the local system time zone.
+     * into a timezone-aware Date object for today (or referenceDate) in the local system time zone.
      */
-    static getCustomStartTimestamp(customTimeString, referenceDate = null) {
+    static getCustomStartTimestamp(customTimeString, referenceDate = null, tz = null) {
         if (!customTimeString) return this.now();
 
-        const tz = this.getTimeZone();
+        const timeZone = this.getTimeZone(tz);
         const ref = referenceDate ? this.parseDateInput(referenceDate) : this.now();
 
-        const parts = String(customTimeString).trim().split(':').map(Number);
-        const h = parts[0] || 0;
-        const m = parts[1] || 0;
-        const s = parts[2] || 0;
+        const timeStr = String(customTimeString).trim();
+        const parts = timeStr.split(':');
+        const h = parseInt(parts[0], 10) || 0;
+        const m = parseInt(parts[1], 10) || 0;
+        let s = 0;
+        let ms = 0;
+        if (parts[2]) {
+            if (parts[2].includes('.')) {
+                const [sPart, msPart] = parts[2].split('.');
+                s = parseInt(sPart, 10) || 0;
+                ms = parseInt(msPart.padEnd(3, '0').substring(0, 3), 10) || 0;
+            } else {
+                s = parseInt(parts[2], 10) || 0;
+            }
+        }
 
         const dateParts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: tz,
+            timeZone: timeZone,
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
@@ -319,16 +330,17 @@ export class TimeService {
         const month = getPart('month');
         const day = getPart('day');
 
-        const pad = (n) => String(n).padStart(2, '0');
-        const targetLocalStr = `${year}-${month}-${day}T${pad(h)}:${pad(m)}:${pad(s)}`;
+        const pad = (n, len = 2) => String(n).padStart(len, '0');
+        const targetLocalStr = `${year}-${month}-${day}T${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms, 3)}`;
         
-        const offsetStr = this.getTimeZoneOffsetString(ref, tz);
+        const approxUtc = new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10), h, m, s, ms));
+        const offsetStr = this.getTimeZoneOffsetString(approxUtc, timeZone);
         const isoWithOffset = `${targetLocalStr}${offsetStr}`;
 
         const startDt = new Date(isoWithOffset);
         if (isNaN(startDt.getTime())) {
             const dt = new Date(ref);
-            dt.setHours(h, m, s, 0);
+            dt.setHours(h, m, s, ms);
             return dt;
         }
 
@@ -355,14 +367,119 @@ export class TimeService {
         if (typeof val === 'number') return val;
         
         if (typeof val === 'string') {
-            if (val.includes(':') && (val.length === 5 || val.length === 8)) {
-                const parts = val.split(':').map(Number);
+            const s = val.trim();
+            if (s.includes("'") || s.includes('"') || s.includes('h')) {
+                let hours = 0, minutes = 0, seconds = 0, ms = 0;
+                let str = s;
+                if (str.includes('h')) {
+                    const parts = str.split('h');
+                    hours = parseFloat(parts[0]) || 0;
+                    str = parts[1] || '';
+                }
+                if (str.includes("'")) {
+                    const mParts = str.split("'");
+                    minutes = parseFloat(mParts[0]) || 0;
+                    str = mParts[1] || '';
+                }
+                if (str.includes('"')) {
+                    const secParts = str.split('"');
+                    seconds = parseFloat(secParts[0]) || 0;
+                    if (secParts[1] && secParts[1].startsWith('.')) {
+                        ms = parseFloat(secParts[1]) || 0;
+                    }
+                } else if (str) {
+                    seconds = parseFloat(str) || 0;
+                }
+                return (hours * 3600 + minutes * 60 + seconds + ms) * 1000;
+            }
+            if (s.includes(':') && (s.length === 5 || s.length === 8)) {
+                const parts = s.split(':').map(Number);
                 const secs = (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
                 return secs * 1000;
             }
-            const dt = this.parseDateInput(val);
+            const dt = this.parseDateInput(s);
             if (!isNaN(dt.getTime())) return dt.getTime();
         }
         return null;
+    }
+
+    /**
+     * Formats date to YYYYMMDDHHMMSS in given timezone (or system local time).
+     */
+    static formatCompactTimestamp(dateInput = null, tz = null) {
+        const d = this.parseDateInput(dateInput);
+        const timeZone = this.getTimeZone(tz);
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        });
+        const parts = formatter.formatToParts(d);
+        const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
+        let hour = getPart('hour');
+        if (hour === '24') hour = '00';
+        return `${getPart('year')}${getPart('month')}${getPart('day')}${hour}${getPart('minute')}${getPart('second')}`;
+    }
+
+    /**
+     * Sanitize category name for filesystem use without corrupting Turkish characters.
+     */
+    static sanitizeReportCategory(name, fallback = '') {
+        if (!name || typeof name !== 'string') return fallback;
+        let s = name.trim();
+        if (!s) return fallback;
+        // Replace whitespace with underscore
+        s = s.replace(/\s+/g, '_');
+        // Remove illegal filesystem characters
+        s = s.replace(/[\\/:\*\?"<>\|#%&{}\\<>+~'`$!=@\^;,]/g, '');
+        // Replace multiple consecutive underscores
+        s = s.replace(/_+/g, '_');
+        // Trim leading and trailing underscores
+        s = s.replace(/^_+|_+$/g, '');
+        return s || fallback;
+    }
+
+    /**
+     * Centralized report filename generation
+     */
+    static generateReportFilename(type, categoryName, format = 'pdf', timestampOrDate = null, tz = null) {
+        const lowerType = (type || '').toLowerCase();
+        let prefix = 'Results';
+        let fallbackCategory = 'Genel_Siralama';
+        if (lowerType.startsWith('podium') || lowerType.startsWith('podyum')) {
+            prefix = 'Podium';
+            fallbackCategory = 'Tum_Kategoriler';
+        } else if (lowerType.startsWith('start') || lowerType.startsWith('sporcu')) {
+            prefix = 'StartList';
+            fallbackCategory = 'Tum_Sporcular';
+        }
+
+        let catSegment = '';
+        if (categoryName && typeof categoryName === 'string') {
+            const trimmed = categoryName.trim();
+            const lower = trimmed.toLowerCase();
+            if (!trimmed || lower === 'all' || lower === 'overall' || lower === 'genel' || lower === 'genel sıralama' || lower === 'genel siralama' || lower === 'tüm kategoriler' || lower === 'tum kategoriler' || lower === 'tüm sporcular' || lower === 'tum sporcular') {
+                catSegment = fallbackCategory;
+            } else {
+                catSegment = this.sanitizeReportCategory(trimmed, fallbackCategory);
+            }
+        } else {
+            catSegment = fallbackCategory;
+        }
+
+        let timestamp = '';
+        if (typeof timestampOrDate === 'string' && /^\d{14}$/.test(timestampOrDate)) {
+            timestamp = timestampOrDate;
+        } else {
+            timestamp = this.formatCompactTimestamp(timestampOrDate, tz);
+        }
+
+        const cleanExt = (format || 'pdf').toLowerCase().replace(/^\.+/, '');
+        return `${prefix}_${catSegment}_${timestamp}.${cleanExt}`;
     }
 }

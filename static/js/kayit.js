@@ -10,7 +10,7 @@ let table = null;
 const filterState = {
     search: '',
     viewMode: 'all', // 'all', 'category', 'team'
-    categoryId: '',  // category id as string, '' for all
+    categoryId: null, // null = uninitialized (picks first category on load), '' = Tüm Sporcular, 'id' = specific category
     team: ''         // team name as string, '' for all
 };
 
@@ -21,13 +21,14 @@ if (typeof document !== 'undefined') {
 }
 
 async function api(path, options = {}) {
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Timezone': clientTZ,
+        ...(options.headers || {})
+    };
     const res = await fetch(path, {
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Timezone': clientTZ,
-            ...(options.headers || {})
-        },
         ...options,
+        headers
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request to ${path} failed`);
@@ -38,10 +39,30 @@ let lastCategoriesJson = '';
 async function loadCategories() {
     categories = await api('/api/categories');
 
+    // First time opening Sporcular: select the first category.
+    // Subsequent updates: preserve whatever category or Tüm Sporcular ('') the user selected.
+    if (filterState.categoryId === null || filterState.categoryId === undefined) {
+        if (categories && categories.length > 0) {
+            filterState.categoryId = String(categories[0].id);
+            filterState.viewMode = 'category';
+        } else {
+            filterState.categoryId = '';
+            filterState.viewMode = 'all';
+        }
+    } else if (filterState.categoryId === '') {
+        // User selected Tüm Sporcular: PRESERVED
+        filterState.categoryId = '';
+    } else if (categories && categories.some(c => String(c.id) === String(filterState.categoryId))) {
+        // User selected specific category: PRESERVED
+    } else {
+        // Only if category was deleted: fallback to first category
+        filterState.categoryId = (categories && categories.length > 0) ? String(categories[0].id) : '';
+    }
+
     // Populate modal form dropdown
     const formSelect = document.getElementById('category_id');
     if (formSelect) {
-        let formHtml = '<option value="">Kategorisiz</option>';
+        let formHtml = categories.length === 0 ? '<option value="">Kategori Yok</option>' : '';
         categories.forEach(cat => {
             formHtml += `<option value="${cat.id}">${cat.name}</option>`;
         });
@@ -58,7 +79,7 @@ async function loadCategories() {
             filterHtml += `<option value="${cat.id}">${cat.name}</option>`;
         });
         filterSelect.innerHTML = filterHtml;
-        filterSelect.value = filterState.categoryId;
+        filterSelect.value = filterState.categoryId || '';
     }
 
     renderCategoryTabsNav();
@@ -104,17 +125,17 @@ function syncFilterUIDisplay() {
     if (viewSelect) viewSelect.value = filterState.viewMode;
 
     const filterCategory = document.getElementById('filter-category');
-    if (filterCategory) filterCategory.value = filterState.categoryId;
+    if (filterCategory) filterCategory.value = filterState.categoryId || '';
 
     const filterTeam = document.getElementById('filter-team');
-    if (filterTeam) filterTeam.value = filterState.team;
+    if (filterTeam) filterTeam.value = filterState.team || '';
 
     // Sync active tabs
     const wrapper = document.getElementById('athletesCategoryTabsWrapper');
     if (wrapper) {
         wrapper.querySelectorAll('.category-tab').forEach(btn => {
             const catId = btn.dataset.categoryId || '';
-            if (String(catId) === String(filterState.categoryId)) {
+            if (String(catId) === String(filterState.categoryId || '')) {
                 btn.classList.add('active');
             } else {
                 btn.classList.remove('active');
@@ -161,7 +182,7 @@ function setupTable() {
             { key: 'bib_number', label: 'Numara', width: 70 },
             { key: 'first_name', label: 'Ad', width: 130 },
             { key: 'last_name', label: 'Soyad', width: 130 },
-            { key: 'category_name', label: 'Kategori', width: 120, render: (row) => row.category_name || 'Kategorisiz' },
+            { key: 'category_name', label: 'Kategori', width: 120, render: (row) => row.category_name || '-' },
             { key: 'license_number', label: 'Lisans No', width: 110 },
             { key: 'team', label: 'Takım', width: 130 },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90 },
@@ -288,20 +309,66 @@ function getExportDataForAthletes() {
     return { columns, rows, subtitle };
 }
 
+function getLocalComputerDateTimeStr(d = new Date()) {
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    const hour = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    const sec = String(d.getSeconds()).padStart(2, '0');
+    return `${day}/${month}/${year} ${hour}:${min}:${sec}`;
+}
+
 async function triggerAthletesExport(format) {
     const exportData = getExportDataForAthletes();
+    const exportMoment = new Date();
+    const localPrintTime = getLocalComputerDateTimeStr(exportMoment);
+    const clientTimestamp = (typeof getLocalTimestampCompact === 'function') 
+        ? getLocalTimestampCompact(exportMoment) 
+        : `${exportMoment.getFullYear()}${String(exportMoment.getMonth() + 1).padStart(2, '0')}${String(exportMoment.getDate()).padStart(2, '0')}${String(exportMoment.getHours()).padStart(2, '0')}${String(exportMoment.getMinutes()).padStart(2, '0')}${String(exportMoment.getSeconds()).padStart(2, '0')}`;
+    
+    const tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+
+    let selectedCatName = '';
+    if (filterState.categoryId && categories && categories.length > 0) {
+        const c = categories.find(cat => String(cat.id) === String(filterState.categoryId));
+        if (c) selectedCatName = c.name;
+    }
+
+    const filename = (typeof generateReportFilename === 'function')
+        ? generateReportFilename('StartList', selectedCatName, format, clientTimestamp)
+        : `StartList_${selectedCatName ? selectedCatName.replace(/\s+/g, '_') : 'Tum_Sporcular'}_${clientTimestamp}.${format}`;
 
     const params = new URLSearchParams();
     if (filterState.categoryId) params.append('category_id', filterState.categoryId);
+    if (selectedCatName) params.append('category_name', selectedCatName);
     if (filterState.team) params.append('team', filterState.team);
     if (filterState.search) params.append('search', filterState.search);
     params.append('format', format);
+    if (tz) params.append('timezone', tz);
+    params.append('client_time', localPrintTime);
+    params.append('client_timestamp', clientTimestamp);
+    params.append('filename', filename);
 
     try {
+        const headers = {
+            ...(exportData ? { 'Content-Type': 'application/json' } : {})
+        };
+        if (tz) {
+            headers['X-Timezone'] = tz;
+        }
+
         const res = await fetch(`/api/athletes/export?${params.toString()}`, {
             method: exportData ? 'POST' : 'GET',
-            headers: exportData ? { 'Content-Type': 'application/json' } : {},
-            body: exportData ? JSON.stringify({ ...exportData, format }) : undefined
+            headers: headers,
+            body: exportData ? JSON.stringify({ 
+                ...exportData, 
+                format, 
+                client_time: localPrintTime, 
+                client_timestamp: clientTimestamp,
+                filename: filename,
+                timezone: tz 
+            }) : undefined
         });
 
         if (!res.ok) {
@@ -313,7 +380,7 @@ async function triggerAthletesExport(format) {
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = format === 'pdf' ? 'start_list.pdf' : 'start_list.xlsx';
+        a.download = filename;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -328,6 +395,8 @@ function updateExportLinks() {
     if (filterState.categoryId) params.append('category_id', filterState.categoryId);
     if (filterState.team) params.append('team', filterState.team);
     if (filterState.search) params.append('search', filterState.search);
+    const tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+    if (tz) params.append('timezone', tz);
 
     const qs = params.toString();
     const suffix = qs ? `?${qs}&format=` : '?format=';
@@ -399,7 +468,8 @@ function setupFilterEventListeners() {
             if (!tabBtn) return;
             e.preventDefault();
 
-            filterState.categoryId = tabBtn.dataset.categoryId || '';
+            const catId = tabBtn.dataset.categoryId || '';
+            filterState.categoryId = catId;
             syncFilterUIDisplay();
             applyFiltersAndRender();
         });
@@ -416,11 +486,19 @@ async function deleteAthlete(id) {
 function openAthleteModal(title = 'Yeni Sporcu Ekle') {
     document.getElementById('athleteModalTitle').textContent = title;
     document.getElementById('form-mesaj').textContent = '';
-    document.getElementById('athleteModalOverlay').style.display = 'flex';
+    const ov = document.getElementById('athleteModalOverlay');
+    if (ov) {
+        ov.classList.add('active');
+        ov.style.display = 'flex';
+    }
 }
 
 function closeAthleteModal() {
-    document.getElementById('athleteModalOverlay').style.display = 'none';
+    const ov = document.getElementById('athleteModalOverlay');
+    if (ov) {
+        ov.classList.remove('active');
+        ov.style.display = 'none';
+    }
     resetForm();
 }
 
@@ -489,46 +567,225 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
     }
 });
 
+function escapeHtml(str) {
+    if (!str && str !== 0) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 const fileTriggerBtn = document.getElementById('btn-trigger-file');
 const fileInput = document.getElementById('xlsx-file');
+let pendingImportFile = null;
 
 if (fileTriggerBtn && fileInput) {
     fileTriggerBtn.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
         if (fileInput.files.length) {
             fileTriggerBtn.textContent = fileInput.files[0].name;
+            const messageEl = document.getElementById('import-message');
+            if (messageEl) messageEl.style.display = 'none';
         }
     });
 }
 
-document.getElementById('btn-import')?.addEventListener('click', async () => {
+function openMissingCategoriesModal(missingCategories, file) {
+    pendingImportFile = file;
+    const overlay = document.getElementById('missingCategoriesModalOverlay');
+    const listContainer = document.getElementById('missingCategoriesListContainer');
+    const createBtn = document.getElementById('btnCreateMissingCategories');
+
+    if (!overlay || !listContainer) return;
+
+    if (createBtn) {
+        createBtn.disabled = false;
+        createBtn.textContent = 'OLUŞTUR';
+    }
+
+    let itemsHtml = '';
+    missingCategories.forEach(catName => {
+        itemsHtml += `
+            <div class="missing-category-item">
+                <span class="missing-cat-bullet"></span>
+                <span class="missing-cat-name">${escapeHtml(catName)}</span>
+            </div>
+        `;
+    });
+
+    listContainer.innerHTML = itemsHtml;
+    overlay.classList.add('active');
+    overlay.style.display = 'flex';
+}
+
+function closeMissingCategoriesModal() {
+    const overlay = document.getElementById('missingCategoriesModalOverlay');
+    if (overlay) {
+        overlay.classList.remove('active');
+        overlay.style.display = 'none';
+    }
+}
+
+document.getElementById('btnCloseMissingCategoriesModal')?.addEventListener('click', () => {
+    closeMissingCategoriesModal();
+    const messageEl = document.getElementById('import-message');
+    if (messageEl) {
+        messageEl.style.display = 'block';
+        messageEl.style.color = '#f59e0b';
+        messageEl.textContent = 'İçe aktarma iptal edildi. Bulunamayan kategoriler oluşturulmadı.';
+    }
+});
+
+document.getElementById('btnCancelMissingCategories')?.addEventListener('click', () => {
+    closeMissingCategoriesModal();
+    const messageEl = document.getElementById('import-message');
+    if (messageEl) {
+        messageEl.style.display = 'block';
+        messageEl.style.color = '#f59e0b';
+        messageEl.textContent = 'İçe aktarma iptal edildi. Bulunamayan kategoriler oluşturulmadı.';
+    }
+});
+
+document.getElementById('missingCategoriesModalOverlay')?.addEventListener('click', (e) => {
+    if (e.target === document.getElementById('missingCategoriesModalOverlay')) {
+        closeMissingCategoriesModal();
+        const messageEl = document.getElementById('import-message');
+        if (messageEl) {
+            messageEl.style.display = 'block';
+            messageEl.style.color = '#f59e0b';
+            messageEl.textContent = 'İçe aktarma iptal edildi. Bulunamayan kategoriler oluşturulmadı.';
+        }
+    }
+});
+
+document.getElementById('btnCreateMissingCategories')?.addEventListener('click', async () => {
+    const createBtn = document.getElementById('btnCreateMissingCategories');
     const messageEl = document.getElementById('import-message');
     if (messageEl) messageEl.style.display = 'block';
 
-    if (!fileInput || !fileInput.files || !fileInput.files.length) {
-        if (messageEl) messageEl.textContent = 'Önce bir .xlsx dosyası seçin.';
+    const fileToImport = pendingImportFile || (fileInput && fileInput.files ? fileInput.files[0] : null);
+    if (!fileToImport) {
+        closeMissingCategoriesModal();
+        if (messageEl) {
+            messageEl.style.color = '#dc2626';
+            messageEl.textContent = 'İçe aktarılacak dosya bulunamadı.';
+        }
         return;
     }
 
+    if (createBtn) {
+        createBtn.disabled = true;
+        createBtn.textContent = 'Oluşturuluyor...';
+    }
+
     const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
+    formData.append('file', fileToImport);
+    formData.append('create_missing_categories', 'true');
 
     try {
         const res = await fetch('/api/athletes/import-xlsx', { method: 'POST', body: formData });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'İçe aktarma başarısız oldu');
 
+        closeMissingCategoriesModal();
+
         if (messageEl) {
-            messageEl.style.color = data.errors.length ? '#dc2626' : '#16a34a';
-            messageEl.textContent = `${data.imported} sporcu içe aktarıldı.` +
-                (data.errors.length ? ` ${data.errors.length} satırda hata var: ${data.errors.join('; ')}` : '');
+            messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
+            let summaryText = 'İçe aktarma tamamlandı.';
+            if (data.imported !== undefined) {
+                summaryText += ` ${data.imported} sporcu başarıyla içe aktarıldı.`;
+            }
+            if (data.createdCategories && data.createdCategories.length > 0) {
+                summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
+            }
+            if (data.errors && data.errors.length > 0) {
+                summaryText += ` (${data.errors.length} satırda hata var: ${data.errors.join('; ')})`;
+            }
+            messageEl.textContent = summaryText;
         }
+
+        await loadCategories();
         await fetchAllAthletes();
         if (window.ApplicationState) await window.ApplicationState.refresh();
+
+        if (fileInput) fileInput.value = '';
+        if (fileTriggerBtn) fileTriggerBtn.textContent = 'Gözat';
+        pendingImportFile = null;
+    } catch (err) {
+        if (createBtn) {
+            createBtn.disabled = false;
+            createBtn.textContent = 'OLUŞTUR';
+        }
+        if (messageEl) {
+            messageEl.style.color = '#dc2626';
+            messageEl.textContent = err.message;
+        }
+    }
+});
+
+document.getElementById('btn-import')?.addEventListener('click', async () => {
+    const messageEl = document.getElementById('import-message');
+    if (messageEl) messageEl.style.display = 'block';
+
+    if (!fileInput || !fileInput.files || !fileInput.files.length) {
+        if (messageEl) {
+            messageEl.style.color = '#dc2626';
+            messageEl.textContent = 'Önce bir .xlsx dosyası seçin.';
+        }
+        return;
+    }
+
+    const file = fileInput.files[0];
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const importBtn = document.getElementById('btn-import');
+    if (importBtn) {
+        importBtn.disabled = true;
+        importBtn.textContent = 'İşleniyor...';
+    }
+
+    try {
+        const res = await fetch('/api/athletes/import-xlsx', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'İçe aktarma başarısız oldu');
+
+        if (data.requiresCategoryCreation && Array.isArray(data.missingCategories) && data.missingCategories.length > 0) {
+            if (messageEl) messageEl.style.display = 'none';
+            openMissingCategoriesModal(data.missingCategories, file);
+        } else {
+            if (messageEl) {
+                messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
+                let summaryText = 'İçe aktarma tamamlandı.';
+                if (data.imported !== undefined) {
+                    summaryText += ` ${data.imported} sporcu başarıyla içe aktarıldı.`;
+                }
+                if (data.createdCategories && data.createdCategories.length > 0) {
+                    summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
+                }
+                if (data.errors && data.errors.length > 0) {
+                    summaryText += ` (${data.errors.length} satırda hata var: ${data.errors.join('; ')})`;
+                }
+                messageEl.textContent = summaryText;
+            }
+            await loadCategories();
+            await fetchAllAthletes();
+            if (window.ApplicationState) await window.ApplicationState.refresh();
+
+            if (fileInput) fileInput.value = '';
+            if (fileTriggerBtn) fileTriggerBtn.textContent = 'Gözat';
+        }
     } catch (err) {
         if (messageEl) {
             messageEl.style.color = '#dc2626';
             messageEl.textContent = err.message;
+        }
+    } finally {
+        if (importBtn) {
+            importBtn.disabled = false;
+            importBtn.textContent = 'İçe Aktar';
         }
     }
 });
@@ -539,3 +796,4 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
     setupTable();
     await fetchAllAthletes();
 })();
+

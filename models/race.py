@@ -28,11 +28,14 @@ class Race:
     is_lap_race: bool = True
     official_left_title: str = "Finiş Hakemi"
     official_left_name: str = ""
-    official_right_title: str = "Baş Hakem"
+    official_right_title: str = "Yarış Komiseri"
     official_right_name: str = ""
 
     @staticmethod
     def from_dict(data: dict) -> "Race":
+        right_title = data.get("official_right_title", "Yarış Komiseri")
+        if right_title == "Baş Hakem":
+            right_title = "Yarış Komiseri"
         return Race(
             name=data.get("name", data.get("race_name", "")),
             race_type=data.get("race_type", ""),
@@ -43,7 +46,7 @@ class Race:
             is_lap_race=data.get("is_lap_race", True),
             official_left_title=data.get("official_left_title", "Finiş Hakemi"),
             official_left_name=data.get("official_left_name", ""),
-            official_right_title=data.get("official_right_title", "Baş Hakem"),
+            official_right_title=right_title,
             official_right_name=data.get("official_right_name", ""),
         )
 

@@ -72,6 +72,8 @@ const STATUS_BAR_TRANSLATIONS = {
     'Stopwatch Running': 'Kronometre Çalışıyor',
     'Stopwatch Stopped': 'Kronometre Durduruldu',
     'Stopwatch Paused': 'Kronometre Duraklatıldı',
+    'Waiting for Start': 'Start Bekleniyor',
+    'Start Bekleniyor': 'Start Bekleniyor',
     'Race Started': 'Yarış Başlatıldı',
     'Race Finished': 'Yarış Tamamlandı',
     'Connected': 'Bağlandı',
@@ -171,7 +173,13 @@ const ApplicationState = {
         const text = document.getElementById('statusClockText');
 
         if (dot) {
-            dot.className = 'statusbar-dot ' + (data.raceRunning ? 'running' : 'stopped');
+            if (data.stopwatchState && data.stopwatchState.waiting) {
+                dot.className = 'statusbar-dot waiting';
+            } else if (data.raceRunning) {
+                dot.className = 'statusbar-dot running';
+            } else {
+                dot.className = 'statusbar-dot stopped';
+            }
         }
         if (text) {
             let statusStr = (data.stopwatchState && data.stopwatchState.statusText) 
@@ -179,6 +187,30 @@ const ApplicationState = {
                 : (data.raceRunning ? 'Kronometre Çalışıyor' : 'Kronometre Durduruldu');
             statusStr = translateStatusText(statusStr);
             text.textContent = statusStr;
+        }
+
+        // 4. Status Bar: Live Publication Indicator
+        const pubDot = document.getElementById('statusPublishDot');
+        const pubText = document.getElementById('statusPublishText');
+        if (pubDot && pubText) {
+            const isPubActive = Boolean(
+                data.isPublished || (data.publicationState && data.publicationState.active)
+            );
+            if (isPubActive) {
+                pubDot.className = 'statusbar-dot pub-active';
+                pubDot.style.backgroundColor = '#16a34a';
+                pubDot.style.boxShadow = '0 0 0 3px rgba(22, 163, 74, 0.2)';
+                pubText.textContent = 'Yayın Açık';
+                pubText.style.color = '#16a34a';
+                pubText.style.fontWeight = '600';
+            } else {
+                pubDot.className = 'statusbar-dot pub-inactive';
+                pubDot.style.backgroundColor = '#ef4444';
+                pubDot.style.boxShadow = 'none';
+                pubText.textContent = 'Yayın Kapalı';
+                pubText.style.color = '#ef4444';
+                pubText.style.fontWeight = '600';
+            }
         }
     }
 };

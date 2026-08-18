@@ -1,11 +1,52 @@
-// Race Manager page: replaces the old separate Projects page too - New/Open/
-// Save/Save As/Duplicate/Delete/Backup/Restore all live here now, plus race
-// properties (race type, officials) and Category CRUD.
+// Race Manager: Complete race lifecycle management, New/Edit Race modal,
+// category management, native file dialogs for .umut packages, and live synchronization.
+
+const CATEGORY_PALETTE = [
+    '#2563eb', // Royal Blue
+    '#16a34a', // Emerald Green
+    '#ea580c', // Vivid Orange
+    '#9333ea', // Purple
+    '#0891b2', // Teal / Cyan
+    '#e11d48', // Rose Red
+    '#d97706', // Amber Gold
+    '#4f46e5', // Indigo
+    '#059669', // Mint / Jade
+    '#c026d3', // Fuchsia / Magenta
+    '#0284c7', // Sky Blue
+    '#dc2626', // Crimson Red
+    '#65a30d', // Lime
+    '#7c3aed', // Deep Violet
+    '#0d9488', // Dark Teal
+    '#ca8a04'  // Golden Ochre
+];
+
+function getNextCategoryColor(existingCats = []) {
+    const used = new Set((existingCats || []).map(c => (c.color || '').toLowerCase().trim()).filter(Boolean));
+    for (const col of CATEGORY_PALETTE) {
+        if (!used.has(col.toLowerCase())) {
+            return col;
+        }
+    }
+    const count = (existingCats || []).length;
+    if (count < CATEGORY_PALETTE.length * 2) {
+        return CATEGORY_PALETTE[count % CATEGORY_PALETTE.length];
+    }
+    const h = Math.round((count * 137.508) % 360);
+    const s = 0.70, l = 0.48;
+    const a = s * Math.min(l, 1 - l);
+    const f = n => {
+        const k = (n + h / 30) % 12;
+        const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+        return Math.round(255 * color).toString(16).padStart(2, '0');
+    };
+    return `#${f(0)}${f(8)}${f(4)}`;
+}
 
 let activeProject = null;
 let categories = [];
-let currentLogoLeft = null;
-let currentLogoRight = null;
+let modalLogoLeft = null;
+let modalLogoRight = null;
+window._activeSaveHandle = null;
 
 function processImageFile(file, callback) {
     if (!file) return;
@@ -42,10 +83,10 @@ function processImageFile(file, callback) {
     reader.readAsDataURL(file);
 }
 
-function updateLogoUI(side) {
-    const dataUrl = side === 'left' ? currentLogoLeft : currentLogoRight;
-    const container = document.getElementById(`logo_${side}_container`);
-    const preview = document.getElementById(`logo_${side}_preview`);
+function updateModalLogoUI(side) {
+    const dataUrl = side === 'left' ? modalLogoLeft : modalLogoRight;
+    const container = document.getElementById(`modal_logo_${side}_container`);
+    const preview = document.getElementById(`modal_logo_${side}_preview`);
     if (dataUrl) {
         if (preview) preview.src = dataUrl;
         if (container) container.style.display = 'flex';
@@ -55,42 +96,42 @@ function updateLogoUI(side) {
     }
 }
 
-document.getElementById('btn_choose_logo_left')?.addEventListener('click', () => {
-    document.getElementById('logo_left_file')?.click();
+document.getElementById('btn_modal_choose_logo_left')?.addEventListener('click', () => {
+    document.getElementById('modal_logo_left_file')?.click();
 });
-document.getElementById('btn_choose_logo_right')?.addEventListener('click', () => {
-    document.getElementById('logo_right_file')?.click();
+document.getElementById('btn_modal_choose_logo_right')?.addEventListener('click', () => {
+    document.getElementById('modal_logo_right_file')?.click();
 });
 
-document.getElementById('logo_left_file')?.addEventListener('change', (e) => {
-    const file = e.target.files[0];
+document.getElementById('modal_logo_left_file')?.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
     if (file) {
         processImageFile(file, (dataUrl) => {
-            currentLogoLeft = dataUrl;
-            updateLogoUI('left');
+            modalLogoLeft = dataUrl;
+            updateModalLogoUI('left');
         });
     }
 });
-document.getElementById('logo_right_file')?.addEventListener('change', (e) => {
-    const file = e.target.files[0];
+document.getElementById('modal_logo_right_file')?.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
     if (file) {
         processImageFile(file, (dataUrl) => {
-            currentLogoRight = dataUrl;
-            updateLogoUI('right');
+            modalLogoRight = dataUrl;
+            updateModalLogoUI('right');
         });
     }
 });
 
-document.getElementById('btn_remove_logo_left')?.addEventListener('click', () => {
-    currentLogoLeft = null;
-    updateLogoUI('left');
-    const input = document.getElementById('logo_left_file');
+document.getElementById('btn_modal_remove_logo_left')?.addEventListener('click', () => {
+    modalLogoLeft = null;
+    updateModalLogoUI('left');
+    const input = document.getElementById('modal_logo_left_file');
     if (input) input.value = '';
 });
-document.getElementById('btn_remove_logo_right')?.addEventListener('click', () => {
-    currentLogoRight = null;
-    updateLogoUI('right');
-    const input = document.getElementById('logo_right_file');
+document.getElementById('btn_modal_remove_logo_right')?.addEventListener('click', () => {
+    modalLogoRight = null;
+    updateModalLogoUI('right');
+    const input = document.getElementById('modal_logo_right_file');
     if (input) input.value = '';
 });
 
@@ -101,33 +142,21 @@ if (typeof document !== 'undefined') {
 }
 
 async function api(path, options = {}) {
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Timezone': clientTZ,
+        ...(options.headers || {})
+    };
     const res = await fetch(path, {
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Timezone': clientTZ,
-            ...(options.headers || {})
-        },
         ...options,
+        headers
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `Request to ${path} failed`);
     return data;
 }
 
-function updateRaceTypeToggles(isLap, containerPrefix = '') {
-    const ttGroup = document.getElementById(containerPrefix ? `${containerPrefix}_time_trial_group` : 'time_trial_group');
-    if (ttGroup) ttGroup.style.display = isLap ? 'none' : '';
-
-    if (!containerPrefix) {
-        updateCategoryFieldsVisibility(isLap);
-    }
-}
-
 function getIsLapRace() {
-    const isLapSelect = document.getElementById('is_lap_race');
-    if (isLapSelect && isLapSelect.value !== '') {
-        return isLapSelect.value === 'true';
-    }
     if (typeof activeProject !== 'undefined' && activeProject && activeProject.is_lap_race !== undefined) {
         return activeProject.is_lap_race !== false;
     }
@@ -203,7 +232,7 @@ function calculateCategoryTotalDistance() {
 
 // Validation helpers for Category Modal
 function clearCategoryErrors() {
-    const errorEls = document.querySelectorAll('.field-error-msg');
+    const errorEls = document.querySelectorAll('.category-modal .field-error-msg');
     errorEls.forEach(el => el.textContent = '');
     const invalidInputs = document.querySelectorAll('.category-modal .has-error');
     invalidInputs.forEach(input => input.classList.remove('has-error'));
@@ -295,86 +324,382 @@ document.getElementById('cat_first_lap_different')?.addEventListener('change', (
     calculateCategoryTotalDistance();
 });
 
-function fillRaceForm(project) {
-    document.getElementById('race_name').value = project.name || '';
-    document.getElementById('race_type').value = project.race_type || '';
-    const isLap = project.is_lap_race === false ? false : true;
-    document.getElementById('is_lap_race').value = isLap ? 'true' : 'false';
-    document.getElementById('is_time_trial').value = project.is_time_trial ? 'true' : 'false';
+// --- Modern Race Modal: Create & Edit ---
+let isEditingRace = false;
 
-    document.getElementById('organizer').value = project.organizer || '';
-    document.getElementById('city').value = project.city || '';
-    document.getElementById('race_date').value = project.race_date || '';
-    document.getElementById('description').value = project.description || '';
-    document.getElementById('official_left_title').value = project.official_left_title || '';
-    document.getElementById('official_left_name').value = project.official_left_name || '';
-    document.getElementById('official_right_title').value = project.official_right_title || '';
-    document.getElementById('official_right_name').value = project.official_right_name || '';
+function openRaceConfigModal(isEdit = false) {
+    isEditingRace = isEdit;
+    const modal = document.getElementById('raceConfigModalOverlay');
+    if (!modal) return;
 
-    currentLogoLeft = project.logo_left || null;
-    currentLogoRight = project.logo_right || null;
-    updateLogoUI('left');
-    updateLogoUI('right');
+    const titleEl = document.getElementById('raceConfigModalTitle');
+    const subtitleEl = document.getElementById('raceConfigModalSubtitle');
+    const submitBtn = document.getElementById('btnSubmitRaceConfigModal');
+    const msgEl = document.getElementById('race-config-form-mesaj');
+    const errName = document.getElementById('err_modal_race_name');
 
-    updateRaceTypeToggles(isLap);
+    if (msgEl) msgEl.textContent = '';
+    if (errName) errName.textContent = '';
+    document.getElementById('modal_race_name')?.classList.remove('has-error');
+
+    const isLapSelect = document.getElementById('modal_is_lap_race');
+    const ttGroup = document.getElementById('modal_time_trial_group');
+    const ttSelect = document.getElementById('modal_is_time_trial');
+
+    if (isEdit && activeProject) {
+        if (titleEl) titleEl.textContent = 'Yarış Bilgilerini Düzenle';
+        if (subtitleEl) subtitleEl.textContent = 'Aktif yarışın ayarlarını, formatını ve görevlilerini güncelleyin.';
+        if (submitBtn) submitBtn.textContent = 'Değişiklikleri Kaydet';
+
+        document.getElementById('modal_race_name').value = activeProject.name || '';
+        document.getElementById('modal_race_type').value = activeProject.race_type || '';
+        const isLap = activeProject.is_lap_race !== false;
+        if (isLapSelect) isLapSelect.value = isLap ? 'true' : 'false';
+        if (ttSelect) ttSelect.value = activeProject.is_time_trial ? 'true' : 'false';
+        if (ttGroup) ttGroup.style.display = isLap ? 'none' : 'block';
+
+        document.getElementById('modal_race_date').value = activeProject.race_date || '';
+        document.getElementById('modal_start_time').value = activeProject.start_time || '';
+        document.getElementById('modal_organizer').value = activeProject.organizer || '';
+        document.getElementById('modal_city').value = activeProject.city || '';
+        document.getElementById('modal_description').value = activeProject.description || '';
+
+        document.getElementById('modal_official_left_title').value = activeProject.official_left_title || 'Finiş Hakemi';
+        document.getElementById('modal_official_left_name').value = activeProject.official_left_name || '';
+        const rightTitleVal = activeProject.official_right_title;
+        document.getElementById('modal_official_right_title').value = (!rightTitleVal || rightTitleVal === 'Baş Hakem') ? 'Yarış Komiseri' : rightTitleVal;
+        document.getElementById('modal_official_right_name').value = activeProject.official_right_name || '';
+
+        modalLogoLeft = activeProject.logo_left || null;
+        modalLogoRight = activeProject.logo_right || null;
+    } else {
+        if (titleEl) titleEl.textContent = 'Yeni Yarış Oluştur';
+        if (subtitleEl) subtitleEl.textContent = 'Yeni bir yarış için temel bilgileri ve ayarları yapılandırın.';
+        if (submitBtn) submitBtn.textContent = 'Kaydet / Oluştur';
+
+        document.getElementById('modal_race_name').value = '';
+        document.getElementById('modal_race_type').value = 'MTB';
+        if (isLapSelect) isLapSelect.value = 'true';
+        if (ttSelect) ttSelect.value = 'false';
+        if (ttGroup) ttGroup.style.display = 'none';
+
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        const today = `${year}-${month}-${day}`;
+        document.getElementById('modal_race_date').value = today;
+        document.getElementById('modal_start_time').value = '09:00';
+        document.getElementById('modal_organizer').value = '';
+        document.getElementById('modal_city').value = '';
+        document.getElementById('modal_description').value = '';
+
+        document.getElementById('modal_official_left_title').value = 'Finiş Hakemi';
+        document.getElementById('modal_official_left_name').value = '';
+        document.getElementById('modal_official_right_title').value = 'Yarış Komiseri';
+        document.getElementById('modal_official_right_name').value = '';
+
+        modalLogoLeft = null;
+        modalLogoRight = null;
+    }
+
+    updateModalLogoUI('left');
+    updateModalLogoUI('right');
+
+    modal.style.display = 'flex';
+    requestAnimationFrame(() => {
+        modal.classList.add('active');
+    });
+
+    setTimeout(() => {
+        document.getElementById('modal_race_name')?.focus();
+    }, 80);
 }
 
-document.getElementById('is_lap_race')?.addEventListener('change', (e) => {
+function closeRaceConfigModal() {
+    const modal = document.getElementById('raceConfigModalOverlay');
+    if (modal) {
+        modal.classList.remove('active');
+        setTimeout(() => {
+            modal.style.display = 'none';
+        }, 150);
+    }
+}
+
+document.getElementById('modal_is_lap_race')?.addEventListener('change', (e) => {
     const isLap = e.target.value === 'true';
-    updateRaceTypeToggles(isLap);
+    const ttGroup = document.getElementById('modal_time_trial_group');
+    if (ttGroup) ttGroup.style.display = isLap ? 'none' : 'block';
 });
 
-document.getElementById('new_is_lap_race')?.addEventListener('change', (e) => {
-    updateRaceTypeToggles(e.target.value === 'true', 'new');
+document.getElementById('btnCloseRaceConfigModal')?.addEventListener('click', closeRaceConfigModal);
+document.getElementById('btnCancelRaceConfigModal')?.addEventListener('click', closeRaceConfigModal);
+
+document.getElementById('raceConfigModalOverlay')?.addEventListener('click', (e) => {
+    if (e.target.id === 'raceConfigModalOverlay') {
+        closeRaceConfigModal();
+    }
 });
+
+document.getElementById('race-config-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nameVal = document.getElementById('modal_race_name')?.value.trim();
+    const errName = document.getElementById('err_modal_race_name');
+    const msgEl = document.getElementById('race-config-form-mesaj');
+    if (msgEl) msgEl.textContent = '';
+    if (errName) errName.textContent = '';
+
+    if (!nameVal) {
+        if (errName) errName.textContent = 'Yarış adı zorunludur.';
+        document.getElementById('modal_race_name')?.classList.add('has-error');
+        return;
+    }
+
+    const isLap = document.getElementById('modal_is_lap_race')?.value === 'true';
+    const isTT = !isLap && document.getElementById('modal_is_time_trial')?.value === 'true';
+
+    const payload = {
+        name: nameVal,
+        race_type: document.getElementById('modal_race_type')?.value.trim() || '',
+        is_lap_race: isLap,
+        is_time_trial: isTT,
+        race_date: document.getElementById('modal_race_date')?.value || '',
+        start_time: document.getElementById('modal_start_time')?.value || '',
+        organizer: document.getElementById('modal_organizer')?.value.trim() || '',
+        city: document.getElementById('modal_city')?.value.trim() || '',
+        description: document.getElementById('modal_description')?.value.trim() || '',
+        official_left_title: document.getElementById('modal_official_left_title')?.value.trim() || 'Finiş Hakemi',
+        official_left_name: document.getElementById('modal_official_left_name')?.value.trim() || '',
+        official_right_title: document.getElementById('modal_official_right_title')?.value.trim() || 'Yarış Komiseri',
+        official_right_name: document.getElementById('modal_official_right_name')?.value.trim() || '',
+        logo_left: modalLogoLeft,
+        logo_right: modalLogoRight
+    };
+
+    try {
+        if (isEditingRace && activeProject) {
+            const oldName = activeProject.name;
+            await api(`/api/project/${encodeURIComponent(oldName)}/settings`, {
+                method: 'PUT',
+                body: JSON.stringify(payload)
+            });
+        } else {
+            await api('/api/project/create', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+        }
+
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+        closeRaceConfigModal();
+        await loadProject();
+    } catch (err) {
+        if (msgEl) {
+            msgEl.style.color = '#dc2626';
+            msgEl.textContent = err.message;
+        }
+    }
+});
+
+// Update UI according to active project presence
+function fillRaceForm(project) {
+    const emptyState = document.getElementById('emptyRaceState');
+    const activeState = document.getElementById('activeRaceState');
+
+    if (!project) {
+        if (emptyState) emptyState.style.display = 'block';
+        if (activeState) activeState.style.display = 'none';
+        return;
+    }
+
+    if (emptyState) emptyState.style.display = 'none';
+    if (activeState) activeState.style.display = 'block';
+
+    const setDisplay = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val || '-';
+    };
+
+    setDisplay('display_race_name', project.name);
+    setDisplay('display_race_type_badge', project.race_type || 'Yarış');
+    
+    let dateTimeStr = project.race_date || '-';
+    if (project.start_time) dateTimeStr += ` (${project.start_time})`;
+    setDisplay('display_race_date_time', dateTimeStr);
+
+    let formatStr = 'Turlu Yarış';
+    if (project.is_lap_race === false) {
+        formatStr = project.is_time_trial ? 'Zamana Karşı (Tek Geçiş)' : 'Toplu Çıkış (Tek Geçiş)';
+    }
+    setDisplay('display_race_format', formatStr);
+
+    setDisplay('display_organizer', project.organizer || '-');
+    setDisplay('display_city', project.city || '-');
+
+    const descContainer = document.getElementById('display_description_container');
+    const descEl = document.getElementById('display_description');
+    if (project.description && project.description.trim()) {
+        if (descContainer) descContainer.style.display = 'block';
+        if (descEl) descEl.textContent = project.description;
+    } else {
+        if (descContainer) descContainer.style.display = 'none';
+    }
+
+    setDisplay('display_official_left_title', project.official_left_title || 'Finiş Hakemi');
+    setDisplay('display_official_left_name', project.official_left_name || '-');
+    const rightTitleDisplay = project.official_right_title;
+    setDisplay('display_official_right_title', (!rightTitleDisplay || rightTitleDisplay === 'Baş Hakem') ? 'Yarış Komiseri' : rightTitleDisplay);
+    setDisplay('display_official_right_name', project.official_right_name || '-');
+
+    // Logos display
+    const logosContainer = document.getElementById('display_logos_container');
+    const leftLogoContainer = document.getElementById('logo_left_container');
+    const leftLogoPreview = document.getElementById('logo_left_preview');
+    const rightLogoContainer = document.getElementById('logo_right_container');
+    const rightLogoPreview = document.getElementById('logo_right_preview');
+
+    let hasAnyLogo = false;
+    if (project.logo_left) {
+        hasAnyLogo = true;
+        if (leftLogoPreview) leftLogoPreview.src = project.logo_left;
+        if (leftLogoContainer) leftLogoContainer.style.display = 'flex';
+    } else {
+        if (leftLogoContainer) leftLogoContainer.style.display = 'none';
+    }
+
+    if (project.logo_right) {
+        hasAnyLogo = true;
+        if (rightLogoPreview) rightLogoPreview.src = project.logo_right;
+        if (rightLogoContainer) rightLogoContainer.style.display = 'flex';
+    } else {
+        if (rightLogoContainer) rightLogoContainer.style.display = 'none';
+    }
+
+    if (logosContainer) {
+        logosContainer.style.display = hasAnyLogo ? 'block' : 'none';
+    }
+}
 
 async function loadSummary() {
-    document.getElementById('summaryRace').textContent = activeProject ? activeProject.name : '-';
-    document.getElementById('summaryCategory').textContent = categories.length;
+    const summaryRace = document.getElementById('summaryRace');
+    if (summaryRace) summaryRace.textContent = activeProject ? activeProject.name : '-';
+    const filePathEl = document.getElementById('summaryFilePath');
+    if (filePathEl) {
+        filePathEl.textContent = activeProject && activeProject.active_file_path ? activeProject.active_file_path : (activeProject ? 'Henüz .umut dosyasına kaydedilmedi' : '-');
+    }
+    const summaryCategory = document.getElementById('summaryCategory');
+    if (summaryCategory) summaryCategory.textContent = categories.length;
 
     try {
-        const athletes = await api('/api/athletes');
-        document.getElementById('summaryAthlete').textContent = athletes.length;
-    } catch (e) { /* no active project yet */ }
+        const athletes = activeProject ? await api('/api/athletes') : [];
+        const summaryAthlete = document.getElementById('summaryAthlete');
+        if (summaryAthlete) summaryAthlete.textContent = athletes.length;
+    } catch (e) {
+        const summaryAthlete = document.getElementById('summaryAthlete');
+        if (summaryAthlete) summaryAthlete.textContent = '0';
+    }
 
     try {
-        const results = await api('/api/results/overall');
+        const results = activeProject ? await api('/api/results/overall') : [];
         const totalLaps = results.reduce((sum, r) => sum + (r.laps_completed || 0), 0);
-        document.getElementById('summaryLap').textContent = totalLaps;
-    } catch (e) { /* ignore */ }
+        const summaryLap = document.getElementById('summaryLap');
+        if (summaryLap) summaryLap.textContent = totalLaps;
+    } catch (e) {
+        const summaryLap = document.getElementById('summaryLap');
+        if (summaryLap) summaryLap.textContent = '0';
+    }
 }
 
 async function loadProject() {
-    const data = await api('/api/project');
-    activeProject = data.active;
+    try {
+        const data = await api('/api/project');
+        activeProject = data.active;
+    } catch (e) {
+        activeProject = null;
+    }
 
     const hasProject = !!activeProject;
-    document.getElementById('btnSave').disabled = !hasProject;
-    document.getElementById('btnSaveAs').disabled = !hasProject;
-    document.getElementById('btnCopy').disabled = !hasProject;
-    document.getElementById('btnBackup').disabled = !hasProject;
-    document.getElementById('btnShowBackups').disabled = !hasProject;
-    document.getElementById('btnDelete').disabled = !hasProject;
+    const setDisabled = (id, dis) => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = dis;
+    };
+    setDisabled('btnEditRace', !hasProject);
+    setDisabled('btnSave', !hasProject);
+    setDisabled('btnSaveAs', !hasProject);
+    setDisabled('btnCopy', !hasProject);
+    setDisabled('btnBackup', !hasProject);
+    setDisabled('btnShowBackups', !hasProject);
+    setDisabled('btnDelete', !hasProject);
+    setDisabled('btn-open-add-category-modal', !hasProject);
 
-    if (activeProject) {
-        fillRaceForm(activeProject);
-        document.getElementById('summaryStatus').textContent = 'Açık';
-    } else {
-        document.getElementById('summaryStatus').textContent = 'Açık yarış yok';
+    fillRaceForm(activeProject);
+
+    const statusEl = document.getElementById('summaryStatus');
+    if (statusEl) {
+        statusEl.textContent = hasProject ? 'Açık' : 'Açık yarış yok';
     }
+
     await loadCategories();
     await loadSummary();
     await loadOpenRaceList();
 }
 
-// --- Open Race list (replaces the old Projects page) ---
+// --- Open Race list & .umut File Handlers ---
+
+async function handleUmutFileSelect(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.umut')) {
+        await dialogs.alert('Lütfen geçerli bir .umut yarışı dosyası seçin.');
+        return;
+    }
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+        const res = await fetch('/api/project/open-umut', {
+            method: 'POST',
+            body: formData,
+            headers: { 'X-Timezone': typeof clientTZ !== 'undefined' ? clientTZ : ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC') }
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Dosya açılamadı.');
+        await dialogs.alert(`'${data.active.name}' yarışı başarıyla yüklendi.`);
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+        await loadProject();
+    } catch (e) {
+        await dialogs.alert(e.message);
+    }
+}
+
+document.getElementById('btnOpenUmut')?.addEventListener('click', () => {
+    document.getElementById('umutToolbarFileInput')?.click();
+});
+document.getElementById('btnOpenUmutFile')?.addEventListener('click', () => {
+    document.getElementById('umutFileInput')?.click();
+});
+document.getElementById('btnEmptyStateOpenUmut')?.addEventListener('click', () => {
+    document.getElementById('umutFileInput')?.click();
+});
+
+document.getElementById('umutToolbarFileInput')?.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+        handleUmutFileSelect(e.target.files[0]);
+        e.target.value = '';
+    }
+});
+document.getElementById('umutFileInput')?.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+        handleUmutFileSelect(e.target.files[0]);
+        e.target.value = '';
+    }
+});
 
 async function loadOpenRaceList() {
     const data = await api('/api/project');
     const body = document.getElementById('raceList');
+    if (!body) return;
     body.innerHTML = '';
 
-    if (data.projects.length === 0) {
+    if (!data.projects || data.projects.length === 0) {
         body.innerHTML = '<tr><td colspan="2">Henüz yarış yok - oluşturmak için Yeni\'yi kullanın.</td></tr>';
         return;
     }
@@ -382,9 +707,13 @@ async function loadOpenRaceList() {
     data.projects.forEach(name => {
         const row = document.createElement('tr');
         const isActive = activeProject && activeProject.name === name;
+        const filePath = (isActive && activeProject.active_file_path) ? activeProject.active_file_path : '';
         row.innerHTML = `
-            <td>${name}${isActive ? ' <strong>(açık)</strong>' : ''}</td>
             <td>
+                <div><strong>${name}</strong>${isActive ? ' <span style="background:#0284c7; color:#fff; font-size:10px; padding:2px 6px; border-radius:4px;">AÇIK</span>' : ''}</div>
+                ${filePath ? `<div style="font-size:11px; color:#6b7280; word-break:break-all; margin-top:2px;">${filePath}</div>` : ''}
+            </td>
+            <td style="white-space:nowrap; text-align:right;">
                 <button class="btn btn-primary btn-open-race" data-name="${name}" ${isActive ? 'disabled' : ''}>Aç</button>
                 <button class="btn btn-danger btn-delete-race" data-name="${name}">Sil</button>
             </td>
@@ -414,50 +743,20 @@ async function loadOpenRaceList() {
     });
 }
 
-// --- New Race panel ---
-
+// Bind New and Edit buttons
 document.getElementById('btnNew')?.addEventListener('click', () => {
-    const p = document.getElementById('newRacePanel'); if (p) p.style.display = '';
-    const b = document.getElementById('backupsPanel'); if (b) b.style.display = 'none';
-    p?.scrollIntoView({ behavior: 'smooth' });
+    openRaceConfigModal(false);
 });
-
-document.getElementById('btnCancelNewRace')?.addEventListener('click', () => {
-    const p = document.getElementById('newRacePanel'); if (p) p.style.display = 'none';
-    const f = document.getElementById('new-race-form'); if (f) f.reset();
+document.getElementById('btnEmptyStateNewRace')?.addEventListener('click', () => {
+    openRaceConfigModal(false);
 });
-
-document.getElementById('new-race-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const messageEl = document.getElementById('new-race-message');
-    if (messageEl) messageEl.textContent = '';
-
-    const isLap = document.getElementById('new_is_lap_race')?.value === 'true';
-
-    try {
-        await api('/api/project/create', {
-            method: 'POST',
-            body: JSON.stringify({
-                name: document.getElementById('new_name')?.value.trim(),
-                race_type: document.getElementById('new_race_type')?.value.trim(),
-                is_lap_race: isLap,
-                is_time_trial: !isLap && document.getElementById('new_is_time_trial')?.value === 'true',
-                organizer: document.getElementById('new_organizer')?.value.trim(),
-                city: document.getElementById('new_city')?.value.trim(),
-                race_date: document.getElementById('new_date')?.value,
-                description: document.getElementById('new_description')?.value.trim(),
-            }),
-        });
-        if (window.ApplicationState) await window.ApplicationState.refresh();
-        const p = document.getElementById('newRacePanel'); if (p) p.style.display = 'none';
-        const f = document.getElementById('new-race-form'); if (f) f.reset();
-        await loadProject();
-    } catch (err) {
-        if (messageEl) {
-            messageEl.style.color = '#dc2626';
-            messageEl.textContent = err.message;
-        }
-    }
+document.getElementById('btnEditRace')?.addEventListener('click', () => {
+    if (!activeProject) return;
+    openRaceConfigModal(true);
+});
+document.getElementById('btnEditRaceDetails')?.addEventListener('click', () => {
+    if (!activeProject) return;
+    openRaceConfigModal(true);
 });
 
 // --- Backups / Restore ---
@@ -467,17 +766,17 @@ document.getElementById('btnShowBackups')?.addEventListener('click', async () =>
     const panel = document.getElementById('backupsPanel');
     if (!panel) return;
     panel.style.display = panel.style.display === 'none' ? '' : 'none';
-    const newPanel = document.getElementById('newRacePanel');
-    if (newPanel) newPanel.style.display = 'none';
     if (panel.style.display === '') await loadBackups();
 });
 
 async function loadBackups() {
+    if (!activeProject) return;
     const data = await api(`/api/project/${encodeURIComponent(activeProject.name)}/backups`);
     const body = document.getElementById('backupsBody');
+    if (!body) return;
     body.innerHTML = '';
 
-    if (data.backups.length === 0) {
+    if (!data.backups || data.backups.length === 0) {
         body.innerHTML = '<tr><td colspan="2">Henüz yedek yok.</td></tr>';
         return;
     }
@@ -513,10 +812,6 @@ function fillCategoryForm(cat) {
     document.getElementById('cat_start_time').value = cat.start_time || '';
     document.getElementById('cat_start_interval').value = cat.start_interval || 0;
 
-    const pointsVal = cat.points_scale || cat.points || '';
-    const pointsScaleInput = document.getElementById('cat_points_scale');
-    if (pointsScaleInput) pointsScaleInput.value = pointsVal;
-
     const isLap = getIsLapRace();
     if (document.getElementById('cat_laps')) {
         document.getElementById('cat_laps').value = cat.number_of_laps || cat.laps || 1;
@@ -534,11 +829,8 @@ function fillCategoryForm(cat) {
         document.getElementById('cat_total_distance_km').value = cat.total_distance_km !== null && cat.total_distance_km !== undefined ? cat.total_distance_km : '';
     }
 
-    document.getElementById('cat_color').value = cat.color || '#4f46e5';
+    document.getElementById('cat_color').value = cat.color || getNextCategoryColor(categories);
     document.getElementById('cat_notes').value = cat.notes || '';
-
-    const msgEl = document.getElementById('pointsApplyMsg');
-    if (msgEl) msgEl.textContent = '';
 
     updateCategoryFieldsVisibility(isLap);
 }
@@ -546,20 +838,20 @@ function fillCategoryForm(cat) {
 function resetCategoryForm() {
     document.getElementById('category-form')?.reset();
     if (document.getElementById('cat_edit_id')) document.getElementById('cat_edit_id').value = '';
-    if (document.getElementById('cat_color')) document.getElementById('cat_color').value = '#4f46e5';
-    if (document.getElementById('cat_points_scale')) document.getElementById('cat_points_scale').value = '';
+    if (document.getElementById('cat_color')) document.getElementById('cat_color').value = getNextCategoryColor(categories);
     if (document.getElementById('cat_first_lap_different')) {
         document.getElementById('cat_first_lap_different').checked = false;
     }
-
-    const msgEl = document.getElementById('pointsApplyMsg');
-    if (msgEl) msgEl.textContent = '';
 
     const isLap = getIsLapRace();
     updateCategoryFieldsVisibility(isLap);
 }
 
 function openCategoryModal(isEdit = false, catData = null) {
+    if (!activeProject) {
+        dialogs.alert('Önce bir yarış oluşturmalı veya açmalısınız.');
+        return;
+    }
     const modal = document.getElementById('categoryModalOverlay');
     if (!modal) return;
 
@@ -603,7 +895,7 @@ function closeCategoryModal() {
         modal.classList.remove('active');
         setTimeout(() => {
             modal.style.display = 'none';
-        }, 200);
+        }, 150);
     }
 
     clearCategoryErrors();
@@ -633,93 +925,6 @@ document.getElementById('categoryModalOverlay')?.addEventListener('click', (e) =
     }
 });
 
-document.querySelectorAll('.points-presets .btn-preset').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const presetVal = btn.dataset.preset || '';
-        const input = document.getElementById('cat_points_scale');
-        if (input) {
-            input.value = presetVal;
-            input.focus();
-        }
-    });
-});
-
-document.getElementById('btnApplyPointsModal')?.addEventListener('click', async () => {
-    const pointsScale = document.getElementById('cat_points_scale')?.value.trim() || '';
-    const msgEl = document.getElementById('pointsApplyMsg');
-    if (msgEl) {
-        msgEl.style.color = '#3b82f6';
-        msgEl.textContent = 'Puanlar uygulanıyor...';
-    }
-
-    const catName = document.getElementById('cat_name')?.value.trim();
-    if (!catName) {
-        if (msgEl) {
-            msgEl.style.color = '#dc2626';
-            msgEl.textContent = 'Önce kategori adını giriniz.';
-        }
-        document.getElementById('cat_name')?.focus();
-        return;
-    }
-
-    const editId = document.getElementById('cat_edit_id')?.value;
-    const isLap = getIsLapRace();
-
-    const payload = {
-        name: catName,
-        start_time: document.getElementById('cat_start_time')?.value || null,
-        start_interval: parseInt(document.getElementById('cat_start_interval')?.value, 10) || 0,
-        color: document.getElementById('cat_color')?.value,
-        notes: document.getElementById('cat_notes')?.value.trim() || null,
-        points_scale: pointsScale
-    };
-
-    if (isLap) {
-        payload.number_of_laps = parseInt(document.getElementById('cat_laps')?.value, 10) || 1;
-        payload.laps = payload.number_of_laps;
-        payload.lap_distance_km = parseFloat(document.getElementById('cat_lap_distance_km')?.value) || 0;
-        payload.first_lap_different = document.getElementById('cat_first_lap_different')?.checked || false;
-        payload.first_lap_distance_km = payload.first_lap_different ? (parseFloat(document.getElementById('cat_first_lap_distance_km')?.value) || 0) : null;
-        payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
-    } else {
-        payload.number_of_laps = 1;
-        payload.laps = 1;
-        payload.lap_distance_km = null;
-        payload.first_lap_different = false;
-        payload.first_lap_distance_km = null;
-        payload.total_distance_km = parseFloat(document.getElementById('cat_total_distance_km')?.value) || 0;
-    }
-
-    try {
-        let resCat;
-        if (editId) {
-            resCat = await api(`/api/categories/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
-        } else {
-            resCat = await api('/api/categories', { method: 'POST', body: JSON.stringify(payload) });
-            if (resCat && resCat.id) {
-                document.getElementById('cat_edit_id').value = resCat.id;
-            }
-        }
-
-        if (msgEl) {
-            msgEl.style.color = '#16a34a';
-            msgEl.textContent = '✓ Puanlar başarıyla uygulandı!';
-        }
-
-        await loadCategories();
-        await loadSummary();
-        if (window.ApplicationState) await window.ApplicationState.refresh();
-        if (typeof window.loadAndRenderResults === 'function') {
-            await window.loadAndRenderResults();
-        }
-    } catch (err) {
-        if (msgEl) {
-            msgEl.style.color = '#dc2626';
-            msgEl.textContent = err.message || 'Puanlar uygulanamadı.';
-        }
-    }
-});
-
 document.getElementById('category-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -738,8 +943,7 @@ document.getElementById('category-form')?.addEventListener('submit', async (e) =
         start_time: document.getElementById('cat_start_time')?.value || null,
         start_interval: parseInt(document.getElementById('cat_start_interval')?.value, 10) || 0,
         color: document.getElementById('cat_color')?.value,
-        notes: document.getElementById('cat_notes')?.value.trim() || null,
-        points_scale: document.getElementById('cat_points_scale')?.value.trim() || ''
+        notes: document.getElementById('cat_notes')?.value.trim() || null
     };
 
     if (isLap) {
@@ -787,8 +991,8 @@ function renderCategories() {
     if (!body) return;
     body.innerHTML = '';
 
-    if (categories.length === 0) {
-        body.innerHTML = '<tr><td colspan="8">Henüz kategori yok.</td></tr>';
+    if (!categories || categories.length === 0) {
+        body.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:18px;">Henüz kategori eklenmedi. Kategori eklemek için yukarıdaki "+ Kategori Ekle" butonunu kullanın.</td></tr>';
         return;
     }
 
@@ -797,7 +1001,6 @@ function renderCategories() {
     categories.forEach(cat => {
         const numLapsDisplay = isLap ? (cat.number_of_laps || cat.laps || 1) : '-';
         const distDisplay = cat.total_distance_km ? `${parseFloat(cat.total_distance_km).toFixed(2)} km` : '-';
-        const pointsDisplay = cat.points_scale || cat.points || '-';
 
         const row = document.createElement('tr');
         row.innerHTML = `
@@ -805,12 +1008,11 @@ function renderCategories() {
             <td>${numLapsDisplay}</td>
             <td>${distDisplay}</td>
             <td>${cat.start_time || '-'}</td>
-            <td>${cat.start_interval}</td>
+            <td>${cat.start_interval || 0}</td>
             <td><span style="display:inline-block;width:14px;height:14px;background:${cat.color};border-radius:3px;"></span></td>
-            <td><span title="${pointsDisplay}">${pointsDisplay.length > 15 ? pointsDisplay.slice(0, 15) + '…' : pointsDisplay}</span></td>
-            <td>
-                <button class="btn-edit-category" data-id="${cat.id}">Düzenle</button>
-                <button class="btn-delete-category" data-id="${cat.id}">Sil</button>
+            <td style="white-space:nowrap; text-align:right;">
+                <button class="btn btn-sm btn-secondary btn-edit-category" data-id="${cat.id}">Düzenle</button>
+                <button class="btn btn-sm btn-danger btn-delete-category" data-id="${cat.id}">Sil</button>
             </td>
         `;
         body.appendChild(row);
@@ -836,6 +1038,11 @@ function renderCategories() {
 }
 
 async function loadCategories() {
+    if (!activeProject) {
+        categories = [];
+        renderCategories();
+        return;
+    }
     try {
         categories = await api('/api/categories');
     } catch (e) {
@@ -844,43 +1051,119 @@ async function loadCategories() {
     renderCategories();
 }
 
-// --- Toolbar actions on the active race ---
+// --- Native File System Save & Save As Handlers ---
+
+async function triggerDirectFileDownload(filename) {
+    try {
+        const res = await fetch('/api/project/download-umut');
+        if (!res.ok) throw new Error('İndirme dosyası oluşturulamadı');
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.download = filename.toLowerCase().endsWith('.umut') ? filename : `${filename}.umut`;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+        }, 1000);
+    } catch (e) {
+        console.error('File download failed:', e);
+    }
+}
+
+async function handleSaveAs() {
+    if (!activeProject) { await dialogs.alert('Açık bir yarış yok.'); return; }
+    const defaultFilename = `${activeProject.name.replace(/[^a-zA-Z0-9_\u00C0-\u017F-]/g, '_')}.umut`;
+
+    // 1. If Native File System Access API is supported:
+    if (window.showSaveFilePicker) {
+        try {
+            const handle = await window.showSaveFilePicker({
+                suggestedName: defaultFilename,
+                types: [{
+                    description: 'Umut Yarış Dosyası (*.umut)',
+                    accept: {
+                        'application/octet-stream': ['.umut'],
+                        'application/zip': ['.umut']
+                    }
+                }]
+            });
+
+            // Fetch package from server and write directly to the chosen file
+            const blobRes = await fetch('/api/project/download-umut');
+            const blob = await blobRes.blob();
+            const writable = await handle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+
+            window._activeSaveHandle = handle;
+
+            // Notify server of the file path name
+            const saveRes = await api('/api/project/save-as', {
+                method: 'POST',
+                body: JSON.stringify({ file_path: handle.name, new_name: activeProject.name })
+            });
+
+            await dialogs.alert(`Yarış başarıyla kaydedildi:\n${handle.name}`);
+            if (window.ApplicationState) await window.ApplicationState.refresh();
+            await loadProject();
+            return;
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                return; // User cancelled the picker
+            }
+            console.warn('Native picker error, proceeding with standard save dialog:', err);
+        }
+    }
+
+    // 2. Fallback dialog & direct download
+    const inputPath = await dialogs.prompt('Kaydedilecek .umut dosya adını girin:', defaultFilename);
+    if (!inputPath) return;
+
+    try {
+        const data = await api('/api/project/save-as', {
+            method: 'POST',
+            body: JSON.stringify({ file_path: inputPath, new_name: activeProject.name })
+        });
+        await triggerDirectFileDownload(inputPath);
+        await dialogs.alert(`Yarış başarıyla kaydedildi:\n${data.file_path || inputPath}`);
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+        await loadProject();
+    } catch (e) {
+        await dialogs.alert(e.message);
+    }
+}
+
+document.getElementById('btnSaveAs')?.addEventListener('click', handleSaveAs);
 
 document.getElementById('btnSave')?.addEventListener('click', async () => {
     if (!activeProject) { await dialogs.alert('Açık bir yarış yok.'); return; }
-    const isLap = document.getElementById('is_lap_race')?.value === 'true';
-    try {
-        await api(`/api/project/${encodeURIComponent(activeProject.name)}/settings`, {
-            method: 'PUT',
-            body: JSON.stringify({
-                race_type: document.getElementById('race_type')?.value,
-                is_lap_race: isLap,
-                is_time_trial: !isLap && document.getElementById('is_time_trial')?.value === 'true',
-                organizer: document.getElementById('organizer')?.value,
-                city: document.getElementById('city')?.value,
-                race_date: document.getElementById('race_date')?.value,
-                description: document.getElementById('description')?.value,
-                official_left_title: document.getElementById('official_left_title')?.value.trim(),
-                official_left_name: document.getElementById('official_left_name')?.value.trim(),
-                official_right_title: document.getElementById('official_right_title')?.value.trim(),
-                official_right_name: document.getElementById('official_right_name')?.value.trim(),
-                logo_left: currentLogoLeft,
-                logo_right: currentLogoRight,
-            }),
-        });
-        if (window.ApplicationState) await window.ApplicationState.refresh();
-        await dialogs.alert('Kaydedildi.');
-    } catch (e) { await dialogs.alert(e.message); }
-});
 
-document.getElementById('btnSaveAs')?.addEventListener('click', async () => {
-    if (!activeProject) { await dialogs.alert('Açık bir yarış yok.'); return; }
-    const newName = await dialogs.prompt('Mevcut yarışı yeni adla kaydet:');
-    if (!newName) return;
     try {
-        await api('/api/project/save-as', { method: 'POST', body: JSON.stringify({ new_name: newName }) });
-        if (window.ApplicationState) await window.ApplicationState.refresh();
-        await loadProject();
+        // If we have an active OS file handle from previous Save As, write to it directly
+        if (window._activeSaveHandle && window._activeSaveHandle.createWritable) {
+            try {
+                const blobRes = await fetch('/api/project/download-umut');
+                const blob = await blobRes.blob();
+                const writable = await window._activeSaveHandle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+            } catch (handleErr) {
+                console.warn('Direct file handle write failed:', handleErr);
+            }
+        }
+
+        const saveRes = await api('/api/project/save-umut', { method: 'POST' });
+        if (saveRes.needs_save_as) {
+            await handleSaveAs();
+        } else {
+            await dialogs.alert(`Yarış başarıyla kaydedildi:\n${saveRes.file_path || activeProject.name}`);
+            if (window.ApplicationState) await window.ApplicationState.refresh();
+            await loadProject();
+        }
     } catch (e) { await dialogs.alert(e.message); }
 });
 
@@ -903,7 +1186,8 @@ document.getElementById('btnBackup')?.addEventListener('click', async () => {
     if (!activeProject) { await dialogs.alert('Açık bir yarış yok.'); return; }
     try {
         const result = await api('/api/project/backup', { method: 'POST' });
-        await dialogs.alert(`Yedek oluşturuldu: ${result.backup_file}`);
+        await dialogs.alert(`Yedek oluşturuldu:\n${result.backup_path || result.backup_file}`);
+        await loadProject();
     } catch (e) { await dialogs.alert(e.message); }
 });
 
@@ -917,25 +1201,381 @@ document.getElementById('btnDelete')?.addEventListener('click', async () => {
     } catch (e) { await dialogs.alert(e.message); }
 });
 
-document.getElementById('btnSettings')?.addEventListener('click', () => {
-    document.getElementById('race_name')?.scrollIntoView({ behavior: 'smooth' });
+// --- Publishing Module Integration ---
+
+let currentPublishState = {
+    active: false,
+    mode: 'automatic',
+    interval: 5,
+    destination: 'localhost',
+    port: 4880,
+    remoteUrl: '',
+    apiKey: ''
+};
+
+function formatLastPublishedTooltip(isoString) {
+    if (!isoString) return 'Henüz yayına gönderilmedi';
+    try {
+        const d = new Date(isoString);
+        if (isNaN(d.getTime())) return 'Henüz yayına gönderilmedi';
+        const day = String(d.getDate()).padStart(2, '0');
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const year = d.getFullYear();
+        const hours = String(d.getHours()).padStart(2, '0');
+        const minutes = String(d.getMinutes()).padStart(2, '0');
+        const seconds = String(d.getSeconds()).padStart(2, '0');
+        return `Son Yayına Gönderme:\n${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+    } catch (e) {
+        return 'Henüz yayına gönderilmedi';
+    }
+}
+
+async function updatePublishUI(pubState) {
+    let isPublished = false;
+    if (typeof pubState === 'boolean') {
+        isPublished = pubState;
+        currentPublishState.active = pubState;
+    } else if (pubState && typeof pubState === 'object') {
+        currentPublishState = Object.assign({}, currentPublishState, pubState);
+        isPublished = Boolean(currentPublishState.active);
+    }
+
+    const btn = document.getElementById('btnPublish');
+    const btnSettings = document.getElementById('btnPublishSettings');
+    if (btn) {
+        if (isPublished) {
+            btn.classList.remove('btn-danger', 'is-inactive');
+            btn.classList.add('btn-success', 'is-active');
+            btn.style.backgroundColor = '#16a34a';
+            btn.style.borderColor = '#15803d';
+            btn.style.color = '#ffffff';
+            btn.innerText = 'Yayınla';
+        } else {
+            btn.classList.remove('btn-success', 'is-active');
+            btn.classList.add('btn-danger', 'is-inactive');
+            btn.style.backgroundColor = '#dc2626';
+            btn.style.borderColor = '#b91c1c';
+            btn.style.color = '#ffffff';
+            btn.innerText = 'Yayınla';
+        }
+    }
+
+    if (btnSettings) {
+        if (isPublished) {
+            btnSettings.classList.remove('btn-danger', 'is-inactive');
+            btnSettings.classList.add('btn-success', 'is-active');
+            btnSettings.style.backgroundColor = '#16a34a';
+            btnSettings.style.borderColor = '#15803d';
+            btnSettings.style.color = '#ffffff';
+        } else {
+            btnSettings.classList.remove('btn-success', 'is-active');
+            btnSettings.classList.add('btn-danger', 'is-inactive');
+            btnSettings.style.backgroundColor = '#dc2626';
+            btnSettings.style.borderColor = '#b91c1c';
+            btnSettings.style.color = '#ffffff';
+        }
+    }
+
+    const btnNow = document.getElementById('btnPublishNow');
+    if (btnNow) {
+        if (isPublished && currentPublishState.mode === 'manual') {
+            btnNow.style.display = 'inline-flex';
+        } else {
+            btnNow.style.display = 'none';
+        }
+        btnNow.title = formatLastPublishedTooltip(currentPublishState.lastPublishedAt);
+    }
+
+    const summaryLive = document.getElementById('summaryLive');
+    if (summaryLive) {
+        if (isPublished) {
+            summaryLive.innerHTML = '<span style="color:#16a34a; font-weight:600;">Açık</span>';
+        } else {
+            summaryLive.innerHTML = '<span style="color:#dc2626; font-weight:600;">Kapalı</span>';
+        }
+    }
+
+    const modalBadge = document.getElementById('modalPubStatusBadge');
+    const modalBadgeText = document.getElementById('modalPubStatusText');
+    if (modalBadge && modalBadgeText) {
+        if (isPublished) {
+            modalBadge.className = 'pub-status-badge active';
+            modalBadgeText.textContent = 'Yayın Açık';
+        } else {
+            modalBadge.className = 'pub-status-badge inactive';
+            modalBadgeText.textContent = 'Yayın Kapalı';
+        }
+    }
+
+    if (window.ApplicationState && typeof window.ApplicationState.refresh === 'function') {
+        window.ApplicationState.refresh();
+    }
+}
+
+async function checkPublishStatus() {
+    try {
+        const status = await api('/api/publish/status');
+        if (status && status.publicationState) {
+            currentPublishState = status.publicationState;
+            await updatePublishUI(currentPublishState);
+        } else if (status && typeof status.isPublished === 'boolean') {
+            await updatePublishUI(status.isPublished);
+        }
+    } catch (e) {
+        await updatePublishUI(false);
+    }
+}
+
+const pubModalOverlay = document.getElementById('publishSettingsModalOverlay');
+const btnOpenPubSettings = document.getElementById('btnPublishSettings');
+const btnClosePubSettings = document.getElementById('btnClosePublishSettingsModal');
+const btnCancelPubSettings = document.getElementById('btnCancelPublishSettings');
+const btnSavePubSettings = document.getElementById('btnSavePublishSettings');
+const btnPublishNow = document.getElementById('btnPublishNow');
+
+function openPublishSettingsModal() {
+    if (!pubModalOverlay) return;
+
+    const errInt = document.getElementById('err_pub_interval');
+    const errPort = document.getElementById('err_pub_port');
+    const errUrl = document.getElementById('err_pub_remote_url');
+    if (errInt) errInt.textContent = '';
+    if (errPort) errPort.textContent = '';
+    if (errUrl) errUrl.textContent = '';
+
+    if (currentPublishState.mode === 'manual') {
+        const radMan = document.getElementById('pub_mode_manual');
+        if (radMan) radMan.checked = true;
+    } else {
+        const radAuto = document.getElementById('pub_mode_auto');
+        if (radAuto) radAuto.checked = true;
+    }
+
+    const inpInterval = document.getElementById('pub_interval');
+    if (inpInterval) inpInterval.value = currentPublishState.interval || 5;
+
+    if (currentPublishState.destination === 'remote') {
+        const radRem = document.getElementById('pub_dest_remote');
+        if (radRem) radRem.checked = true;
+    } else {
+        const radLoc = document.getElementById('pub_dest_localhost');
+        if (radLoc) radLoc.checked = true;
+    }
+
+    const inpPort = document.getElementById('pub_port');
+    if (inpPort) inpPort.value = currentPublishState.port || 4880;
+
+    const inpUrl = document.getElementById('pub_remote_url');
+    if (inpUrl) inpUrl.value = currentPublishState.remoteUrl || '';
+
+    const inpKey = document.getElementById('pub_api_key');
+    if (inpKey) inpKey.value = currentPublishState.apiKey || '';
+
+    syncModalFormVisibility();
+    pubModalOverlay.style.display = 'flex';
+    pubModalOverlay.classList.add('active');
+}
+
+function closePublishSettingsModal() {
+    const overlay = document.getElementById('publishSettingsModalOverlay') || pubModalOverlay;
+    if (overlay) {
+        overlay.classList.remove('active');
+        overlay.style.display = 'none';
+    }
+}
+
+function syncModalFormVisibility() {
+    const isRemote = document.getElementById('pub_dest_remote')?.checked;
+    const pubLocalhostGroup = document.getElementById('pubLocalhostGroup');
+    const pubRemoteGroup = document.getElementById('pubRemoteGroup');
+
+    if (pubLocalhostGroup && pubRemoteGroup) {
+        if (isRemote) {
+            pubLocalhostGroup.style.display = 'none';
+            pubRemoteGroup.style.display = 'block';
+        } else {
+            pubLocalhostGroup.style.display = 'block';
+            pubRemoteGroup.style.display = 'none';
+        }
+    }
+}
+
+document.querySelectorAll('input[name="pub_dest"]').forEach(radio => {
+    radio.addEventListener('change', syncModalFormVisibility);
 });
+
+btnOpenPubSettings?.addEventListener('click', openPublishSettingsModal);
+btnClosePubSettings?.addEventListener('click', closePublishSettingsModal);
+btnCancelPubSettings?.addEventListener('click', closePublishSettingsModal);
+
+btnSavePubSettings?.addEventListener('click', async () => {
+    let isValid = true;
+    const errInt = document.getElementById('err_pub_interval');
+    const errPort = document.getElementById('err_pub_port');
+    const errUrl = document.getElementById('err_pub_remote_url');
+    if (errInt) errInt.textContent = '';
+    if (errPort) errPort.textContent = '';
+    if (errUrl) errUrl.textContent = '';
+
+    const mode = document.querySelector('input[name="pub_mode"]:checked')?.value || 'automatic';
+    const intervalVal = parseInt(document.getElementById('pub_interval')?.value, 10);
+    const destination = document.querySelector('input[name="pub_dest"]:checked')?.value || 'localhost';
+    const portVal = parseInt(document.getElementById('pub_port')?.value, 10);
+    const remoteUrl = document.getElementById('pub_remote_url')?.value.trim() || '';
+    const apiKey = document.getElementById('pub_api_key')?.value.trim() || '';
+
+    if (mode === 'automatic') {
+        if (isNaN(intervalVal) || intervalVal < 1 || intervalVal > 3600) {
+            if (errInt) errInt.textContent = 'Aralık 1 ile 3600 saniye arasında olmalıdır.';
+            isValid = false;
+        }
+    }
+
+    if (destination === 'localhost') {
+        if (isNaN(portVal) || portVal < 1024 || portVal > 65535) {
+            if (errPort) errPort.textContent = 'Port 1024 ile 65535 arasında geçerli bir sayı olmalıdır.';
+            isValid = false;
+        }
+    } else if (destination === 'remote') {
+        if (!remoteUrl) {
+            if (errUrl) errUrl.textContent = 'Sunucu URL adresi zorunludur.';
+            isValid = false;
+        } else {
+            try {
+                const u = new URL(remoteUrl);
+                if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+                    if (errUrl) errUrl.textContent = 'URL http:// veya https:// ile başlamalıdır.';
+                    isValid = false;
+                }
+            } catch (e) {
+                if (errUrl) errUrl.textContent = 'Geçerli bir URL girin.';
+                isValid = false;
+            }
+        }
+    }
+
+    if (!isValid) return;
+
+    try {
+        const res = await api('/api/publish/config', {
+            method: 'POST',
+            body: JSON.stringify({
+                mode,
+                interval: intervalVal,
+                destination,
+                port: portVal,
+                remoteUrl,
+                apiKey
+            })
+        });
+
+        if (res && res.error) {
+            await dialogs.alert(res.error);
+            return;
+        }
+
+        if (res && res.publicationState) {
+            currentPublishState = res.publicationState;
+            await updatePublishUI(currentPublishState);
+        }
+
+        closePublishSettingsModal();
+        await dialogs.alert('Yayın ayarları başarıyla kaydedildi.');
+    } catch (e) {
+        await dialogs.alert('Yayın ayarları kaydedilirken hata oluştu: ' + e.message);
+    }
+});
+
+btnPublishNow?.addEventListener('click', async () => {
+    try {
+        const res = await api('/api/publish/trigger', { method: 'POST' });
+        if (res && res.error) {
+            await dialogs.alert(res.error);
+            return;
+        }
+
+        if (res && res.lastPublishedAt) {
+            currentPublishState.lastPublishedAt = res.lastPublishedAt;
+        }
+
+        if (btnPublishNow) {
+            btnPublishNow.title = formatLastPublishedTooltip(currentPublishState.lastPublishedAt);
+        }
+
+        await dialogs.alert('Sonuçlar başarıyla yayına gönderildi.');
+    } catch (e) {
+        await dialogs.alert('Sonuçlar gönderilirken hata oluştu: ' + e.message);
+    }
+});
+
 document.getElementById('btnPublish')?.addEventListener('click', async () => {
-    await dialogs.alert('Canlı yayın ayarları henüz uygulanmadı.');
+    if (!activeProject) {
+        await dialogs.alert('Yayın başlatmak için önce bir yarış açmalısınız.');
+        return;
+    }
+    try {
+        const res = await api('/api/publish/toggle', { method: 'POST' });
+        if (res && res.error) {
+            await dialogs.alert(res.error);
+            currentPublishState.active = false;
+            await updatePublishUI(currentPublishState);
+            return;
+        }
+        if (res && typeof res.isPublished === 'boolean') {
+            if (res.isPublished) {
+                try {
+                    const check = await fetch('/public-results');
+                    if (!check.ok) {
+                        throw new Error(`HTTP ${check.status}`);
+                    }
+                    if (res.publicationState) {
+                        currentPublishState = res.publicationState;
+                    } else {
+                        currentPublishState.active = true;
+                    }
+                    await updatePublishUI(currentPublishState);
+
+                    const port = currentPublishState.port || 4880;
+                    const localUrl = `http://localhost:${port}/public-results`;
+                    const currentUrl = `${window.location.origin}/public-results`;
+                    const displayUrl = currentUrl.includes('localhost') ? localUrl : `${localUrl} (${currentUrl})`;
+                    await dialogs.alert(`Yayın başlatıldı!\n\nCanlı sonuçlar yayındadır:\n${displayUrl}`);
+                } catch (healthErr) {
+                    await api('/api/publish/toggle', { method: 'POST', body: JSON.stringify({ active: false }) });
+                    currentPublishState.active = false;
+                    await updatePublishUI(currentPublishState);
+                    await dialogs.alert('Seçilen port kullanımda veya yayın başlatılamadı.');
+                }
+            } else {
+                if (res.publicationState) {
+                    currentPublishState = res.publicationState;
+                } else {
+                    currentPublishState.active = false;
+                }
+                await updatePublishUI(currentPublishState);
+                await dialogs.alert('Yayın durduruldu.');
+            }
+        }
+    } catch (e) {
+        await dialogs.alert('Yayın başlatılamadı: ' + e.message);
+        currentPublishState.active = false;
+        await updatePublishUI(currentPublishState);
+    }
 });
 
 function iconizeToolbar() {
     iconizeButton('btnNew', 'plus');
+    iconizeButton('btnEditRace', 'edit');
+    iconizeButton('btnOpenUmut', 'folder');
     iconizeButton('btnSave', 'save');
     iconizeButton('btnSaveAs', 'save');
     iconizeButton('btnCopy', 'copy');
     iconizeButton('btnBackup', 'archive');
     iconizeButton('btnShowBackups', 'restore');
     iconizeButton('btnDelete', 'trash');
-    iconizeButton('btnSettings', 'settings');
-    iconizeButton('btnPublish', 'upload');
     iconizeButton('cat-submit-btn', 'plus');
 }
 iconizeToolbar();
+checkPublishStatus();
 
 loadProject();
