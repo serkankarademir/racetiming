@@ -1842,7 +1842,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             if (!bib && !fn) continue;
 
             if (isNaN(bib) || bib <= 0 || !Number.isInteger(bib)) {
-                errors.push(`Satır ${i + 1}: Göğüs numarası pozitif bir tam sayı olmalıdır (${record.bib_number})`);
+                errors.push(`Satır ${i + 1}: Sırt numarası pozitif bir tam sayı olmalıdır (${record.bib_number})`);
                 continue;
             }
 
@@ -2070,6 +2070,26 @@ app.all('/api/athletes/export', requireActiveProject, (req, res) => {
     });
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = tableHeaders.map((header, colIdx) => {
+        let maxLen = header.length;
+        athletes.forEach(a => {
+            const cat = data.categories.find(c => c.id === a.category_id);
+            const rowVals = [
+                String(a.bib_number || ''),
+                String(a.first_name || ''),
+                String(a.last_name || ''),
+                String(a.license_number || ''),
+                String(a.team || ''),
+                String(a.birth_year || ''),
+                String(cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel')),
+                String(a.chip_id || '')
+            ];
+            if (rowVals[colIdx] && rowVals[colIdx].length > maxLen) {
+                maxLen = rowVals[colIdx].length;
+            }
+        });
+        return { wch: Math.max(12, maxLen + 3) };
+    });
     ws['!pageSetup'] = { orientation: 'portrait' };
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sporcular');
@@ -2299,7 +2319,7 @@ app.post('/api/record-rfid', requireActiveProject, (req, res) => {
         if (result.rejected) return res.status(409).json({ error: result.message, rejected: true });
         return res.json(result);
     }
-    if (!athlete) return res.status(404).json({ error: `'${chipId}' çipi veya göğüs numarası bulunamadı` });
+    if (!athlete) return res.status(404).json({ error: `'${chipId}' çipi veya sırt numarası bulunamadı` });
 
     const result = processLapRecord(athlete.bib_number, req.body?.elapsed_time, 'rfid', 0, false, null, req.timeZone);
     if (result.notFound) return res.status(404).json({ error: 'Sporcu bulunamadı' });
@@ -3270,6 +3290,28 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
     }
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = tableHeaders.map((header, colIdx) => {
+        let maxLen = header.length;
+        ranked.forEach(e => {
+            const r = [
+                String(e.position || ''),
+                String(e.bib_number || ''),
+                String(e.first_name || ''),
+                String(e.last_name || ''),
+                String(e.license_number || ''),
+                String(e.team || ''),
+                String(e.birth_year || '')
+            ];
+            if (isOverall) r.push(String(e.category_name || '-'));
+            if (isLapRace) r.push(String(e.laps_completed != null ? e.laps_completed : '-'));
+            r.push(String(e.adjusted_time || '-'), String(e.gap || '-'));
+
+            if (r[colIdx] && r[colIdx].length > maxLen) {
+                maxLen = r[colIdx].length;
+            }
+        });
+        return { wch: Math.max(12, maxLen + 3) };
+    });
     ws['!pageSetup'] = { orientation: 'portrait' };
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sonuçlar');
@@ -3380,11 +3422,12 @@ app.post('/api/logs/pending', requireActiveProject, (req, res) => {
     const customTimestamp = req.body.timestamp || null;
     const timestamp = customTimestamp ? TimeService.formatLogTimestamp(customTimestamp, req.timeZone) : TimeService.formatLogTimestamp(null, req.timeZone);
     const rawTime = req.body.raw_time || getCurrentElapsedTimeStr();
+    const bibNumber = (req.body.bib_number && !isNaN(Number(req.body.bib_number))) ? Number(req.body.bib_number) : null;
 
     const pendingLap = {
         id: data.nextLapId++,
         athlete_id: null,
-        bib_number: null,
+        bib_number: bibNumber,
         lap_number: null,
         timestamp: timestamp,
         raw_time: rawTime,
@@ -3405,7 +3448,7 @@ app.post('/api/logs/pending', requireActiveProject, (req, res) => {
 app.post('/api/logs/:id/assign', requireActiveProject, (req, res) => {
     const logId = Number(req.params.id);
     const bibNumber = Number(req.body.bib_number);
-    if (isNaN(bibNumber)) return res.status(400).json({ error: 'Göğüs numarası sayısal olmalıdır' });
+    if (isNaN(bibNumber)) return res.status(400).json({ error: 'Sırt numarası sayısal olmalıdır' });
 
     const data = loadProjectData(activeProjectName);
     const lap = data.laps.find(l => l.id === logId && l.pending);
@@ -3717,10 +3760,10 @@ app.post('/api/athletes/swap-identity', requireActiveProject, (req, res) => {
     const targetBibNum = Number(target_bib);
 
     if (isNaN(sourceBibNum) || isNaN(targetBibNum)) {
-        return res.status(400).json({ error: 'Geçerli iki göğüs numarası girilmelidir' });
+        return res.status(400).json({ error: 'Geçerli iki sırt numarası girilmelidir' });
     }
     if (sourceBibNum === targetBibNum) {
-        return res.status(400).json({ error: 'Kaynak ve hedef göğüs numaraları aynı olamaz' });
+        return res.status(400).json({ error: 'Kaynak ve hedef sırt numaraları aynı olamaz' });
     }
 
     const data = loadProjectData(activeProjectName);

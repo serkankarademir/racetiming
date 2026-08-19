@@ -53,10 +53,6 @@ async function loadRaceType() {
 }
 
 function statusBadge(status) {
-    if (status === 'dnf') return ' <span class="badge badge-dnf">DNF</span>';
-    if (status === 'dq') return ' <span class="badge badge-dq">DQ</span>';
-    if (status === 'dns') return ' <span class="badge badge-dns">DNS</span>';
-    if (status === 'otl') return ' <span class="badge badge-otl">OTL</span>';
     return '';
 }
 
@@ -321,7 +317,7 @@ function renderOverallTable(data) {
                         val = r.first_name || '-';
                         break;
                     case 'last_name':
-                        val = `${r.last_name || '-'}${statusBadge(r.status)}`;
+                        val = r.last_name || '-';
                         break;
                     case 'license_number':
                         val = r.license_number || '-';
@@ -447,7 +443,7 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
                         val = r.first_name || '-';
                         break;
                     case 'last_name':
-                        val = `${r.last_name || '-'}${statusBadge(r.status)}`;
+                        val = r.last_name || '-';
                         break;
                     case 'license_number':
                         val = r.license_number || '-';

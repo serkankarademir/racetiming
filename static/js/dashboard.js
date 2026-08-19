@@ -360,6 +360,15 @@ if (bibInput) {
     });
 
     bibInput.addEventListener('keydown', async (e) => {
+        const isPlus = e.key === '+' || e.code === 'NumpadAdd' || e.key === 'Add' || ((e.key === '=' || e.code === 'Equal') && e.shiftKey) || (e.code === 'BracketRight' && (e.shiftKey || e.key === '+'));
+        if (isPlus) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat && typeof window.triggerGlobalPlusCapture === 'function') {
+                window.triggerGlobalPlusCapture();
+            }
+            return;
+        }
         if (e.key !== 'Enter') return;
         const bibNumber = bibInput.value.trim();
         if (!bibNumber) return;
@@ -380,36 +389,8 @@ if (bibInput) {
 
 // --- Manual Passage Instant Capture (+) ---
 async function recordPendingPassage() {
-    let elapsedSecs = 0;
-    if (latestClockState && latestClockState.running && latestClockState.start_timestamp) {
-        const startMs = new Date(latestClockState.start_timestamp).getTime();
-        const nowMs = Date.now();
-        elapsedSecs = Math.max(0, (nowMs - startMs) / 1000);
-    } else {
-        elapsedSecs = latestClockState ? (latestClockState.elapsed_seconds || 0) : 0;
-    }
-    const isTT = Boolean(latestClockState?.is_time_trial);
-    const capturedRawTime = formatRaceTimeClient(elapsedSecs, isTT);
-    const capturedTimestamp = new Date().toISOString();
-
-    try {
-        await api('/api/logs/pending', {
-            method: 'POST',
-            body: JSON.stringify({
-                raw_time: capturedRawTime,
-                timestamp: capturedTimestamp,
-                source: 'Manual (Bekliyor)'
-            })
-        });
-
-        showFeedback(`✓ Zaman yakalandı (${capturedRawTime}) - Kayıt Defteri'ne eklendi. Numara ataması bekleniyor.`, false);
-    } catch (err) {
-        showFeedback(err.message, true);
-    }
-
-    const mainBibInput = document.getElementById('bibQuickInput');
-    if (mainBibInput) {
-        mainBibInput.focus({ preventScroll: true });
+    if (typeof window.triggerGlobalPlusCapture === 'function') {
+        return window.triggerGlobalPlusCapture();
     }
 }
 
@@ -1141,7 +1122,7 @@ document.getElementById('btnConfirmSwapIdentity')?.addEventListener('click', asy
     const targetBib = targetInput ? targetInput.value.trim() : '';
 
     if (!targetBib) {
-        await dialogs.alert('Lütfen hedef göğüs numarasını girin.');
+        await dialogs.alert('Lütfen hedef sırt numarasını girin.');
         return;
     }
 

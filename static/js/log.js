@@ -68,7 +68,7 @@ function setupLogTable() {
                 render: (row) => {
                     if (row.pending) {
                         return `<div class="pending-input-wrap" style="display:flex; align-items:center; gap:4px;">
-                            <input type="text" inputmode="numeric" pattern="[0-9]*" class="pending-bib-input" data-log-id="${row.id}" placeholder="Göğüs No" value="${row.bib_number || ''}" autocomplete="off" style="width: 70px; height: 26px; font-size: 0.85rem; padding: 2px 4px; text-align: center; font-weight: bold; font-family: var(--font-mono); border: 1px solid #f59e0b; border-radius: 4px; background: #ffffff; color: #000000;" />
+                            <input type="text" inputmode="numeric" pattern="[0-9]*" class="pending-bib-input" data-log-id="${row.id}" placeholder="Sırt No" title="Sırt No" value="${row.bib_number || ''}" autocomplete="off" style="width: 70px; height: 26px; font-size: 0.85rem; padding: 2px 4px; text-align: center; font-weight: bold; font-family: var(--font-mono); border: 1px solid #f59e0b; border-radius: 4px; background: #ffffff; color: #000000;" />
                             <button type="button" class="btn-assign-bib" data-log-id="${row.id}" title="Kaydet" style="padding: 1px 6px; font-size: 0.8rem; height: 26px; cursor: pointer; border-radius: 4px; border: 1px solid #d97706; background: #f59e0b; color: #ffffff; font-weight: bold;">✓</button>
                         </div>`;
                     }
@@ -103,7 +103,18 @@ function setupAthleteLogTable() {
     document.getElementById('athlete-log-table').innerHTML = '';
 }
 
-async function loadLogs() {
+function autoFocusPendingBibInput() {
+    const pendingInputs = Array.from(document.querySelectorAll('.pending-bib-input'));
+    if (pendingInputs.length > 0) {
+        const target = pendingInputs.find(i => !i.value.trim()) || pendingInputs[0];
+        target.focus();
+        target.select();
+    }
+}
+
+window.autoFocusPendingBibInput = autoFocusPendingBibInput;
+
+async function loadLogs(shouldFocus = false) {
     const params = new URLSearchParams();
     const search = document.getElementById('search-box').value.trim();
     const categoryId = document.getElementById('filter-category').value;
@@ -115,7 +126,17 @@ async function loadLogs() {
 
     logRows = await api(`/api/logs?${params.toString()}`);
     logTable.render();
+
+    const isPendingFocusRequested = window.location.search.includes('focus=pending') || shouldFocus;
+    if (isPendingFocusRequested) {
+        if (window.history && window.history.replaceState && window.location.search.includes('focus=pending')) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        setTimeout(autoFocusPendingBibInput, 50);
+    }
 }
+
+window.loadLogs = loadLogs;
 
 async function loadAthleteLaps(athleteId) {
     if (!athleteId) {
@@ -299,20 +320,31 @@ async function handleBibAssignment(logId, bibNumber) {
         if (result.rejected) {
             await dialogs.alert(result.error || `${result.first_name} ${result.last_name} zaten finiş yaptı.`);
         }
-        await loadLogs();
+        await loadLogs(true);
         await loadAthleteOptions();
     } catch (err) {
         await dialogs.alert(err.message);
-        await loadLogs();
+        await loadLogs(true);
     }
 }
 
 document.getElementById('log-table')?.addEventListener('keydown', async (e) => {
-    if (e.target && e.target.classList.contains('pending-bib-input') && e.key === 'Enter') {
-        e.preventDefault();
-        const logId = e.target.dataset.logId;
-        const bibNumber = e.target.value.trim();
-        await handleBibAssignment(logId, bibNumber);
+    if (e.target && e.target.classList.contains('pending-bib-input')) {
+        const isPlus = e.key === '+' || e.code === 'NumpadAdd' || e.key === 'Add' || ((e.key === '=' || e.code === 'Equal') && e.shiftKey) || (e.code === 'BracketRight' && (e.shiftKey || e.key === '+'));
+        if (isPlus) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat && typeof window.triggerGlobalPlusCapture === 'function') {
+                window.triggerGlobalPlusCapture();
+            }
+            return;
+        }
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const logId = e.target.dataset.logId;
+            const bibNumber = e.target.value.trim();
+            await handleBibAssignment(logId, bibNumber);
+        }
     }
 });
 
