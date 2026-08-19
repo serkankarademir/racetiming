@@ -75,10 +75,221 @@ function toHeaderUppercase(str) {
     return String(str).toLocaleUpperCase('tr-TR').trim();
 }
 
+/**
+ * Intelligent Turkish abbreviations for sports organizations, clubs, and federations.
+ */
+function applySmartAbbreviations(str, level = 1) {
+    if (!str || typeof str !== 'string') return str;
+    let s = str.trim();
+
+    if (level >= 1) {
+        s = s.replace(/Türkiye Bisiklet Federasyonu/gi, 'TBF')
+             .replace(/Gençlik ve Spor Kulübü/gi, 'GSK')
+             .replace(/Gençlik ve Spor İl Müdürlüğü/gi, 'GSİM')
+             .replace(/Büyükşehir Belediye Spor Kulübü/gi, 'BŞB SK')
+             .replace(/Büyükşehir Belediyesi/gi, 'B.Şehir Bel.')
+             .replace(/Belediyesi Spor Kulübü/gi, 'Bel. Spor Kul.')
+             .replace(/Belediye Spor Kulübü/gi, 'Bel. Spor Kul.')
+             .replace(/Spor Kulübü/gi, 'Spor Kul.')
+             .replace(/Federasyonu/gi, 'Fed.')
+             .replace(/Belediyesi/gi, 'Bel.')
+             .replace(/Belediye/gi, 'Bel.')
+             .replace(/Derneği/gi, 'Der.')
+             .replace(/İhtisas/gi, 'İht.')
+             .replace(/Üniversitesi/gi, 'Üniv.')
+             .replace(/Fakültesi/gi, 'Fak.');
+    }
+
+    if (level >= 2) {
+        s = s.replace(/Spor Kul\./gi, 'SK')
+             .replace(/B\.Şehir Bel\./gi, 'BŞB')
+             .replace(/Bel\. Spor Kul\./gi, 'Bel. SK')
+             .replace(/Gençlik Spor/gi, 'GS')
+             .replace(/Doğa Sporları/gi, 'DS');
+    }
+
+    return s;
+}
+
+/**
+ * Fits a text strictly into maxWidth without wrapping to a second line.
+ * 1. Returns unchanged if it already fits.
+ * 2. Tries level 1 smart abbreviation.
+ * 3. Tries level 2 smart abbreviation.
+ * 4. Truncates cleanly with '...' using exact font glyph width measurement.
+ */
+export function fitTextToWidth(doc, text, maxWidth, fontName, fontSize) {
+    if (text == null || text === '') return '-';
+    let str = String(text).trim();
+    if (!str) return '-';
+    if (maxWidth <= 4) return '';
+
+    doc.font(fontName).fontSize(fontSize);
+    if (doc.widthOfString(str) <= maxWidth) {
+        return str;
+    }
+
+    // Try level 1 abbreviation
+    let shortened = applySmartAbbreviations(str, 1);
+    if (doc.widthOfString(shortened) <= maxWidth) {
+        return shortened;
+    }
+
+    // Try level 2 abbreviation
+    shortened = applySmartAbbreviations(shortened, 2);
+    if (doc.widthOfString(shortened) <= maxWidth) {
+        return shortened;
+    }
+
+    // Truncate with '...'
+    const ellipsis = '...';
+    const ellipsisWidth = doc.widthOfString(ellipsis);
+    if (maxWidth <= ellipsisWidth) {
+        return '.';
+    }
+
+    const targetWidth = maxWidth - ellipsisWidth;
+    let low = 1;
+    let high = shortened.length;
+    let bestFit = '';
+
+    while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        const substr = shortened.slice(0, mid);
+        if (doc.widthOfString(substr) <= targetWidth) {
+            bestFit = substr;
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+
+    return (bestFit || shortened.slice(0, 1)) + ellipsis;
+}
+
+/**
+ * Determines optimal page orientation, margins, font size, and dynamic column widths.
+ */
+export function computeTableLayout(doc, fonts, rawColumns, rows) {
+    const testFontSize = 8;
+    const paddingPerCol = 8; // 4pt left + 4pt right
+
+    const colDesiredMetrics = rawColumns.map(col => {
+        let maxTextW = doc.font(fonts.bold).fontSize(testFontSize).widthOfString(String(col.label || col.key || ''));
+        if (rows && rows.length > 0) {
+            rows.forEach(r => {
+                const val = r[col.key];
+                if (val != null && val !== '') {
+                    const str = String(val).trim();
+                    const textW = doc.font(fonts.regular).fontSize(testFontSize).widthOfString(str);
+                    if (textW > maxTextW) maxTextW = textW;
+                }
+            });
+        }
+        let minW = col.minWidth;
+        if (!minW) {
+            if (['no', '_row', 'position', 'pos'].includes(col.key)) minW = 24;
+            else if (['bib', 'bib_number'].includes(col.key)) minW = 34;
+            else if (['birth_year', 'laps', 'laps_completed'].includes(col.key)) minW = 30;
+            else if (['chip_number', 'chip_id'].includes(col.key)) minW = 38;
+            else if (['start_time', 'time', 'elapsed_time', 'adjusted_time'].includes(col.key)) minW = 48;
+            else if (['first_name', 'last_name', 'license', 'license_number'].includes(col.key)) minW = 55;
+            else if (['team', 'category', 'category_name'].includes(col.key)) minW = 70;
+            else minW = 40;
+        }
+        const naturalW = Math.max(minW, maxTextW + paddingPerCol);
+        return {
+            ...col,
+            minW,
+            naturalW
+        };
+    });
+
+    const totalNaturalW = colDesiredMetrics.reduce((sum, c) => sum + c.naturalW, 0);
+
+    // All PDF reports must ALWAYS use Portrait (vertical) orientation
+    const layout = 'portrait';
+    const pageWidth = 595.28;
+    const pageHeight = 841.89;
+
+    // Adjust margins intelligently within Portrait (24pt - 36pt)
+    let margin = 36;
+    if (totalNaturalW > 520 || rawColumns.length >= 8) {
+        margin = 24;
+    } else if (totalNaturalW > 460 || rawColumns.length >= 6) {
+        margin = 28;
+    }
+
+    const availableWidth = pageWidth - (margin * 2);
+
+    // Font size scaling strictly optimized for Portrait
+    let fontSize = 8.0;
+    if (rawColumns.length <= 5 && totalNaturalW <= 440) {
+        fontSize = 8.5;
+    } else if (rawColumns.length <= 7 && totalNaturalW <= 520) {
+        fontSize = 8.0;
+    } else if (rawColumns.length <= 9 && totalNaturalW <= 620) {
+        fontSize = 7.5;
+    } else if (rawColumns.length <= 11) {
+        fontSize = 7.0;
+    } else {
+        fontSize = 6.5;
+    }
+
+    // Re-measure with final font size
+    const finalMetrics = colDesiredMetrics.map(col => {
+        let maxTextW = doc.font(fonts.bold).fontSize(fontSize).widthOfString(String(col.label || col.key || ''));
+        if (rows && rows.length > 0) {
+            rows.forEach(r => {
+                const val = r[col.key];
+                if (val != null && val !== '') {
+                    const str = String(val).trim();
+                    const textW = doc.font(fonts.regular).fontSize(fontSize).widthOfString(str);
+                    if (textW > maxTextW) maxTextW = textW;
+                }
+            });
+        }
+        const desiredW = Math.max(col.minW, maxTextW + paddingPerCol);
+        return {
+            ...col,
+            desiredW
+        };
+    });
+
+    const sumDesired = finalMetrics.reduce((sum, c) => sum + c.desiredW, 0);
+
+    let currentX = margin;
+    const finalColumns = finalMetrics.map((c, idx) => {
+        let width = (c.desiredW / sumDesired) * availableWidth;
+        if (idx === finalMetrics.length - 1) {
+            width = availableWidth - (currentX - margin);
+        }
+        const colObj = {
+            ...c,
+            width,
+            x: currentX
+        };
+        currentX += width;
+        return colObj;
+    });
+
+    return {
+        layout,
+        margin,
+        pageWidth,
+        pageHeight,
+        availableWidth,
+        startX: margin,
+        fontSize,
+        columns: finalColumns
+    };
+}
+
 function drawHeader(doc, fonts, reportTitle, raceName, categoryName, metadata, config) {
-    const startX = 36;
-    const availableWidth = doc.page.width - 72;
-    let currentY = 25;
+    const margin = (doc.page.margins && doc.page.margins.left) || 36;
+    const startX = margin;
+    const availableWidth = doc.page.width - (margin * 2);
+    let currentY = (doc.page.margins && doc.page.margins.top) || 25;
 
     const logoMaxW = 120;
     const logoMaxH = 50;
@@ -153,10 +364,9 @@ function drawHeader(doc, fonts, reportTitle, raceName, categoryName, metadata, c
         `Mesafe: ${metadata.distance || '-'}`
     ];
 
-    if (metadata.show_avg_speed !== false) {
-        const avgSpeedVal = metadata.avg_speed || metadata.winner_speed || '—';
-        const finalAvgSpeed = (avgSpeedVal && avgSpeedVal !== '-') ? avgSpeedVal : '—';
-        metaItems.push(`Ort. Hız: ${finalAvgSpeed}`);
+    if (metadata.show_avg_speed !== false && (metadata.avg_speed || metadata.winner_speed)) {
+        const avgSpeedVal = metadata.avg_speed || metadata.winner_speed;
+        metaItems.push(`Ort. Hız: ${avgSpeedVal}`);
     } else if (metadata.is_lap_race && metadata.laps) {
         metaItems.push(`Tur: ${metadata.laps}`);
     }
@@ -178,13 +388,14 @@ function addFooters(doc, fonts, timeZone = null, printTime = null) {
 
     for (let i = 0; i < pages.count; i++) {
         doc.switchToPage(i);
+        const margin = (doc.page.margins && doc.page.margins.left) || 36;
         const oldBottomMargin = doc.page.margins.bottom;
         doc.page.margins.bottom = 0;
         const footerY = doc.page.height - 25;
 
         doc.font(fonts.regular).fontSize(8).fillColor('#64748b');
-        doc.text(printTimeStr, 36, footerY, { align: 'left', lineBreak: false });
-        doc.text(`Sayfa ${i + 1} / ${pages.count}`, doc.page.width - 200 - 36, footerY, { width: 200, align: 'right', lineBreak: false });
+        doc.text(printTimeStr, margin, footerY, { align: 'left', lineBreak: false });
+        doc.text(`Sayfa ${i + 1} / ${pages.count}`, doc.page.width - 200 - margin, footerY, { width: 200, align: 'right', lineBreak: false });
         doc.page.margins.bottom = oldBottomMargin;
     }
 }
@@ -201,7 +412,7 @@ function drawSignatures(doc, fonts, config, currentY) {
     if (!leftName && !rightName) return currentY;
 
     const blockWidth = 180;
-    const pageMargin = 36;
+    const pageMargin = (doc.page.margins && doc.page.margins.left) || 36;
     const cmInPt = 42.5; // ~1.5 cm in PDF points
 
     const leftX = pageMargin + cmInPt;
@@ -231,49 +442,7 @@ function drawSignatures(doc, fonts, config, currentY) {
 }
 
 /**
- * Compute intelligent automatic column widths based on maximum content length
- * so that no cell content ever wraps to a second line.
- */
-function computeDynamicColumnWidths(doc, fonts, rawColumns, rows, availableWidth, baseFontSize = 8) {
-    const startX = 36;
-    const colStats = rawColumns.map(col => {
-        let maxTextW = doc.font(fonts.bold).fontSize(baseFontSize).widthOfString(String(col.label || col.key || ''));
-        if (rows && rows.length > 0) {
-            rows.forEach(r => {
-                const val = r[col.key];
-                if (val != null && val !== '') {
-                    const textW = doc.font(fonts.regular).fontSize(baseFontSize).widthOfString(String(val));
-                    if (textW > maxTextW) maxTextW = textW;
-                }
-            });
-        }
-        const minW = col.minWidth || 24;
-        const desiredW = Math.max(minW, maxTextW + 8);
-        return {
-            ...col,
-            desiredW
-        };
-    });
-
-    const totalDesired = colStats.reduce((sum, c) => sum + c.desiredW, 0);
-
-    let currentX = startX;
-    const finalColumns = colStats.map(c => {
-        const width = (c.desiredW / totalDesired) * availableWidth;
-        const colObj = {
-            ...c,
-            width,
-            x: currentX
-        };
-        currentX += width;
-        return colObj;
-    });
-
-    return finalColumns;
-}
-
-/**
- * Generate Start List PDF
+ * Generate Start List PDF (Fixed & Single-Line Guaranteed)
  */
 export function generateStartListPDF(res, data, config, categoryId, teamParam, timeZone = null, printTime = null, filename = null) {
     if (data && !config && (data.athletes || data.config)) {
@@ -328,31 +497,17 @@ export function generateStartListPDF(res, data, config, categoryId, teamParam, t
         show_avg_speed: false
     };
 
-    const doc = new PDFDocument({ size: 'A4', layout: 'portrait', margin: 36, bufferPages: true });
-
-    res.setHeader('Content-Type', 'application/pdf');
-    const finalFilename = filename || TimeService.generateReportFilename('StartList', category ? category.name : '', 'pdf', null, timeZone);
-    setAttachmentHeader(res, finalFilename);
-
-    doc.pipe(res);
-    const fonts = setupFonts(doc);
-
-    let currentY = drawHeader(doc, fonts, 'Start Listesi', raceName, categoryName, metadata, config);
-
-    const availableWidth = doc.page.width - 72;
-    const startX = 36;
-
     const rawCols = [
-        { key: 'no', label: 'No.', minWidth: 20, align: 'center' },
-        { key: 'bib', label: 'Sırt No', minWidth: 32, align: 'center' },
-        { key: 'first_name', label: 'Ad', minWidth: 50, align: 'left' },
-        { key: 'last_name', label: 'Soyad', minWidth: 50, align: 'left' },
-        { key: 'license', label: 'Lisans No', minWidth: 50, align: 'left' },
-        { key: 'team', label: 'Takım', minWidth: 65, align: 'left' },
-        { key: 'birth_year', label: 'D.Yılı', minWidth: 28, align: 'center' },
-        { key: 'chip_no', label: 'Çip No', minWidth: 30, align: 'center' },
-        { key: 'chip_id', label: 'Çip ID', minWidth: 40, align: 'center' },
-        { key: 'start_time', label: 'Start Saati', minWidth: 45, align: 'center' }
+        { key: 'no', label: 'No.', minWidth: 24, align: 'center' },
+        { key: 'bib', label: 'Sırt No', minWidth: 36, align: 'center' },
+        { key: 'first_name', label: 'Ad', minWidth: 55, align: 'left' },
+        { key: 'last_name', label: 'Soyad', minWidth: 55, align: 'left' },
+        { key: 'license', label: 'Lisans No', minWidth: 55, align: 'left' },
+        { key: 'team', label: 'Takım', minWidth: 75, align: 'left' },
+        { key: 'birth_year', label: 'D.Yılı', minWidth: 32, align: 'center' },
+        { key: 'chip_no', label: 'Çip No', minWidth: 36, align: 'center' },
+        { key: 'chip_id', label: 'Çip ID', minWidth: 44, align: 'center' },
+        { key: 'start_time', label: 'Start Saati', minWidth: 52, align: 'center' }
     ];
 
     const athleteRowObjs = athletes.map((a, idx) => {
@@ -371,17 +526,48 @@ export function generateStartListPDF(res, data, config, categoryId, teamParam, t
         };
     });
 
-    const columns = computeDynamicColumnWidths(doc, fonts, rawCols, athleteRowObjs, availableWidth, 8);
+    // Dummy doc for text measurements
+    const measureDoc = new PDFDocument({ size: 'A4', bufferPages: false });
+    const fonts = setupFonts(measureDoc);
 
-    const rowHeight = 20;
+    const layoutPlan = computeTableLayout(measureDoc, fonts, rawCols, athleteRowObjs);
+
+    const doc = new PDFDocument({
+        size: 'A4',
+        layout: layoutPlan.layout,
+        margin: layoutPlan.margin,
+        bufferPages: true
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    const finalFilename = filename || TimeService.generateReportFilename('StartList', category ? category.name : '', 'pdf', null, timeZone);
+    setAttachmentHeader(res, finalFilename);
+    doc.pipe(res);
+
+    setupFonts(doc);
+
+    let currentY = drawHeader(doc, fonts, 'Start Listesi', raceName, categoryName, metadata, config);
+
+    const availableWidth = layoutPlan.availableWidth;
+    const startX = layoutPlan.startX;
+    const columns = layoutPlan.columns;
+    const fontSize = layoutPlan.fontSize;
+
+    const rowHeight = 19;
     const pageMaxY = doc.page.height - 40;
 
     function drawTableHeader(y) {
         doc.rect(startX, y, availableWidth, 20).fillAndStroke('#1e293b', '#1e293b');
-        doc.font(fonts.bold).fontSize(8).fillColor('#ffffff');
+        doc.font(fonts.bold).fontSize(fontSize).fillColor('#ffffff');
 
         columns.forEach(col => {
-            doc.text(col.label, col.x + 2, y + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
+            const cellText = fitTextToWidth(doc, col.label, col.width - 6, fonts.bold, fontSize);
+            doc.text(cellText, col.x + 3, y + 5, {
+                width: col.width - 6,
+                align: col.align,
+                lineBreak: false,
+                height: 20
+            });
         });
         return y + 20;
     }
@@ -398,11 +584,17 @@ export function generateStartListPDF(res, data, config, categoryId, teamParam, t
         const bgColor = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
         doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
 
-        doc.font(fonts.regular).fontSize(8).fillColor('#0f172a');
+        doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
 
         columns.forEach(col => {
-            const val = rowValues[col.key] || '-';
-            doc.text(val, col.x + 2, currentY + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
+            const rawVal = rowValues[col.key] || '-';
+            const cellText = fitTextToWidth(doc, rawVal, col.width - 6, fonts.regular, fontSize);
+            doc.text(cellText, col.x + 3, currentY + 5, {
+                width: col.width - 6,
+                align: col.align,
+                lineBreak: false,
+                height: rowHeight
+            });
         });
 
         currentY += rowHeight;
@@ -415,7 +607,158 @@ export function generateStartListPDF(res, data, config, categoryId, teamParam, t
     }
 
     drawSignatures(doc, fonts, config, currentY);
+    addFooters(doc, fonts, timeZone, printTime);
+    doc.end();
+}
 
+/**
+ * Generate Dynamic PDF using client-configured columns and rows (Sporcular page export)
+ */
+export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metadata, config, columns: rawCols, rows, summary, categoryNote, filename, timeZone = null, printTime = null }) {
+    const inputCols = (rawCols && rawCols.length > 0) ? rawCols : [
+        { key: 'bib_number', label: 'Sırt No', minWidth: 34, align: 'center' },
+        { key: 'first_name', label: 'Ad', minWidth: 60, align: 'left' },
+        { key: 'last_name', label: 'Soyad', minWidth: 60, align: 'left' }
+    ];
+
+    const mappedCols = inputCols.map(c => {
+        let align = c.align;
+        if (!align) {
+            if (['position', 'bib', 'bib_number', '_row', 'no', 'lap_count', 'laps_completed', 'laps', 'birth_year', 'chip_number', 'chip_id', 'lap_number', 'athlete_count', 'finisher_count'].includes(c.key)) {
+                align = 'center';
+            } else if (['elapsed_time', 'adjusted_time', 'time', 'gap', 'last_lap_time', 'split_time'].includes(c.key)) {
+                align = 'right';
+            } else {
+                align = 'left';
+            }
+        }
+        let minWidth = c.minWidth;
+        if (!minWidth) {
+            if (['no', '_row', 'position'].includes(c.key)) minWidth = 24;
+            else if (['bib', 'bib_number'].includes(c.key)) minWidth = 34;
+            else if (['birth_year', 'laps', 'laps_completed'].includes(c.key)) minWidth = 30;
+            else if (['chip_number', 'chip_id'].includes(c.key)) minWidth = 38;
+            else if (['start_time', 'time', 'elapsed_time', 'adjusted_time'].includes(c.key)) minWidth = 48;
+            else if (['first_name', 'last_name', 'license', 'license_number'].includes(c.key)) minWidth = 55;
+            else if (['team', 'category', 'category_name'].includes(c.key)) minWidth = 70;
+            else minWidth = Math.max(30, (Number(c.width) || 60) * 0.45);
+        }
+        return {
+            key: c.key,
+            label: c.label || c.key,
+            minWidth,
+            align
+        };
+    });
+
+    const measureDoc = new PDFDocument({ size: 'A4', bufferPages: false });
+    const fonts = setupFonts(measureDoc);
+
+    const layoutPlan = computeTableLayout(measureDoc, fonts, mappedCols, rows);
+
+    const doc = new PDFDocument({
+        size: 'A4',
+        layout: layoutPlan.layout,
+        margin: layoutPlan.margin,
+        bufferPages: true
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    setAttachmentHeader(res, filename || 'export.pdf');
+    doc.pipe(res);
+
+    setupFonts(doc);
+
+    let currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
+
+    const availableWidth = layoutPlan.availableWidth;
+    const startX = layoutPlan.startX;
+    const columns = layoutPlan.columns;
+    const fontSize = layoutPlan.fontSize;
+
+    const rowHeight = 18;
+    const pageMaxY = doc.page.height - 40;
+
+    function drawTableHeader(y) {
+        doc.rect(startX, y, availableWidth, 20).fillAndStroke('#1e293b', '#1e293b');
+        doc.font(fonts.bold).fontSize(fontSize).fillColor('#ffffff');
+
+        columns.forEach(col => {
+            const headerText = fitTextToWidth(doc, col.label, col.width - 6, fonts.bold, fontSize);
+            doc.text(headerText, col.x + 3, y + 5, {
+                width: col.width - 6,
+                align: col.align,
+                lineBreak: false,
+                height: 20
+            });
+        });
+        return y + 20;
+    }
+
+    currentY = drawTableHeader(currentY);
+
+    if (!rows || rows.length === 0) {
+        doc.font(fonts.regular).fontSize(9.5).fillColor('#64748b')
+           .text('Gösterilecek veri bulunmuyor.', startX, currentY + 15, { align: 'center', width: availableWidth });
+        currentY += 25;
+    } else {
+        rows.forEach((r, idx) => {
+            if (currentY + rowHeight > pageMaxY) {
+                doc.addPage();
+                currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
+                currentY = drawTableHeader(currentY);
+            }
+
+            const bgColor = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
+
+            doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
+
+            columns.forEach(col => {
+                let val = r[col.key];
+                if (val == null || val === '') val = '-';
+                const cellText = fitTextToWidth(doc, val, col.width - 6, fonts.regular, fontSize);
+                doc.text(cellText, col.x + 3, currentY + 5, {
+                    width: col.width - 6,
+                    align: col.align,
+                    lineBreak: false,
+                    height: rowHeight
+                });
+            });
+
+            currentY += rowHeight;
+        });
+    }
+
+    if (summary) {
+        currentY += 10;
+        if (currentY + rowHeight > pageMaxY) {
+            doc.addPage();
+            currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
+            currentY = drawTableHeader(currentY);
+            currentY += 10;
+        }
+        doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke('#f8fafc', '#cbd5e1');
+        doc.font(fonts.regular).fontSize(8.5).fillColor('#0f172a');
+        doc.text(summary, startX + 8, currentY + 4, { width: availableWidth - 16, align: 'left', lineBreak: false });
+        currentY += rowHeight;
+    }
+
+    if (categoryNote && categoryNote.trim()) {
+        const noteText = categoryNote.trim();
+        currentY += 12;
+        if (currentY + 30 > pageMaxY) {
+            doc.addPage();
+            currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
+            currentY += 10;
+        }
+        doc.font(fonts.bold).fontSize(9).fillColor('#0f172a').text('Not:', startX, currentY);
+        currentY = doc.y + 2;
+        doc.font(fonts.regular).fontSize(8.5).fillColor('#334155').text(noteText, startX, currentY, { width: availableWidth, align: 'left' });
+        currentY = doc.y + 10;
+    }
+
+    drawSignatures(doc, fonts, config, currentY);
     addFooters(doc, fonts, timeZone, printTime);
     doc.end();
 }
@@ -456,24 +799,11 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         is_lap_race: isLapRace
     };
 
-    const doc = new PDFDocument({ size: 'A4', layout: 'portrait', margin: 36, bufferPages: true });
-
-    res.setHeader('Content-Type', 'application/pdf');
-    const finalFilename = filename || TimeService.generateReportFilename('Results', categoryName, 'pdf', null, timeZone);
-    setAttachmentHeader(res, finalFilename);
-
-    doc.pipe(res);
-    const fonts = setupFonts(doc);
-
-    let currentY = drawHeader(doc, fonts, 'Sonuçlar', raceName, categoryName || 'Genel Klasman', metadata, config);
-
     const isOverall = !categoryName;
-    const availableWidth = doc.page.width - 72;
-    const startX = 36;
 
     const rawCols = [
         { key: 'position', label: 'Sıra', minWidth: 26, align: 'center' },
-        { key: 'bib', label: 'Sırt No', minWidth: 32, align: 'center' },
+        { key: 'bib', label: 'Sırt No', minWidth: 34, align: 'center' },
         { key: 'first_name', label: 'Ad', minWidth: isOverall ? 45 : 55, align: 'left' },
         { key: 'last_name', label: 'Soyad', minWidth: isOverall ? 45 : 55, align: 'left' },
         { key: 'license', label: 'Lisans No', minWidth: isOverall ? 45 : 55, align: 'left' },
@@ -486,7 +816,7 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
     }
 
     if (isLapRace) {
-        rawCols.push({ key: 'laps', label: 'Tur', minWidth: 22, align: 'center' });
+        rawCols.push({ key: 'laps', label: 'Tur', minWidth: 24, align: 'center' });
     }
 
     rawCols.push(
@@ -510,17 +840,47 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         avg_speed: (e.adjusted_seconds > 0 && e.avg_speed_kmh != null) ? Number(e.avg_speed_kmh).toFixed(2) : (e.avg_speed || '-')
     }));
 
-    const columns = computeDynamicColumnWidths(doc, fonts, rawCols, resultRowObjs, availableWidth, 8);
+    const measureDoc = new PDFDocument({ size: 'A4', bufferPages: false });
+    const fonts = setupFonts(measureDoc);
+
+    const layoutPlan = computeTableLayout(measureDoc, fonts, rawCols, resultRowObjs);
+
+    const doc = new PDFDocument({
+        size: 'A4',
+        layout: layoutPlan.layout,
+        margin: layoutPlan.margin,
+        bufferPages: true
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    const finalFilename = filename || TimeService.generateReportFilename('Results', categoryName, 'pdf', null, timeZone);
+    setAttachmentHeader(res, finalFilename);
+    doc.pipe(res);
+
+    setupFonts(doc);
+
+    let currentY = drawHeader(doc, fonts, 'Sonuçlar', raceName, categoryName || 'Genel Klasman', metadata, config);
+
+    const availableWidth = layoutPlan.availableWidth;
+    const startX = layoutPlan.startX;
+    const columns = layoutPlan.columns;
+    const fontSize = layoutPlan.fontSize;
 
     const rowHeight = 18;
     const pageMaxY = doc.page.height - 40;
 
     function drawTableHeader(y) {
         doc.rect(startX, y, availableWidth, 20).fillAndStroke('#1e293b', '#1e293b');
-        doc.font(fonts.bold).fontSize(8).fillColor('#ffffff');
+        doc.font(fonts.bold).fontSize(fontSize).fillColor('#ffffff');
 
         columns.forEach(col => {
-            doc.text(col.label, col.x + 2, y + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
+            const headerText = fitTextToWidth(doc, col.label, col.width - 6, fonts.bold, fontSize);
+            doc.text(headerText, col.x + 3, y + 5, {
+                width: col.width - 6,
+                align: col.align,
+                lineBreak: false,
+                height: 20
+            });
         });
         return y + 20;
     }
@@ -534,17 +894,11 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
     let otlCount = 0;
 
     rankedEntries.forEach((e, idx) => {
-        if (e.status === 'dns') {
-            dnsCount++;
-        } else if (e.status === 'dnf') {
-            dnfCount++;
-        } else if (e.status === 'dq') {
-            dqCount++;
-        } else if (e.status === 'otl') {
-            otlCount++;
-        } else {
-            finishedCount++;
-        }
+        if (e.status === 'dns') dnsCount++;
+        else if (e.status === 'dnf') dnfCount++;
+        else if (e.status === 'dq') dqCount++;
+        else if (e.status === 'otl') otlCount++;
+        else finishedCount++;
 
         if (currentY + rowHeight > pageMaxY) {
             doc.addPage();
@@ -555,13 +909,19 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         const bgColor = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
         doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
 
-        doc.font(fonts.regular).fontSize(8).fillColor('#0f172a');
+        doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
 
         const rowValues = resultRowObjs[idx];
 
         columns.forEach(col => {
-            const val = rowValues[col.key] || '-';
-            doc.text(val, col.x + 2, currentY + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
+            const rawVal = rowValues[col.key] || '-';
+            const cellText = fitTextToWidth(doc, rawVal, col.width - 6, fonts.regular, fontSize);
+            doc.text(cellText, col.x + 3, currentY + 5, {
+                width: col.width - 6,
+                align: col.align,
+                lineBreak: false,
+                height: rowHeight
+            });
         });
 
         currentY += rowHeight;
@@ -611,129 +971,11 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
 }
 
 /**
- * Generate Dynamic PDF using client-configured or dynamic columns and rows
- */
-export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metadata, config, columns: rawCols, rows, summary, categoryNote, filename, timeZone = null, printTime = null }) {
-    const doc = new PDFDocument({ size: 'A4', layout: 'portrait', margin: 36, bufferPages: true });
-
-    res.setHeader('Content-Type', 'application/pdf');
-    setAttachmentHeader(res, filename || 'export.pdf');
-    doc.pipe(res);
-
-    const fonts = setupFonts(doc);
-    let currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
-
-    const availableWidth = doc.page.width - 72;
-    const startX = 36;
-
-    const inputCols = (rawCols && rawCols.length > 0) ? rawCols : [
-        { key: 'bib_number', label: 'Numara', minWidth: 32, align: 'center' },
-        { key: 'first_name', label: 'Ad', minWidth: 60, align: 'left' },
-        { key: 'last_name', label: 'Soyad', minWidth: 60, align: 'left' }
-    ];
-
-    const mappedCols = inputCols.map(c => {
-        let align = c.align;
-        if (!align) {
-            if (['position', 'bib', 'bib_number', '_row', 'no', 'lap_count', 'laps_completed', 'laps', 'birth_year', 'chip_number', 'chip_id', 'lap_number', 'athlete_count', 'finisher_count'].includes(c.key)) {
-                align = 'center';
-            } else if (['elapsed_time', 'adjusted_time', 'time', 'gap', 'last_lap_time', 'split_time'].includes(c.key)) {
-                align = 'right';
-            } else {
-                align = 'left';
-            }
-        }
-        return {
-            key: c.key,
-            label: c.label || c.key,
-            minWidth: c.minWidth || Math.max(24, (Number(c.width) || 60) * 0.4),
-            align
-        };
-    });
-
-    const columns = computeDynamicColumnWidths(doc, fonts, mappedCols, rows, availableWidth, 8);
-
-    const rowHeight = 18;
-    const pageMaxY = doc.page.height - 40;
-
-    function drawTableHeader(y) {
-        doc.rect(startX, y, availableWidth, 20).fillAndStroke('#1e293b', '#1e293b');
-        doc.font(fonts.bold).fontSize(8).fillColor('#ffffff');
-
-        columns.forEach(col => {
-            doc.text(col.label, col.x + 2, y + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
-        });
-        return y + 20;
-    }
-
-    currentY = drawTableHeader(currentY);
-
-    if (!rows || rows.length === 0) {
-        doc.font(fonts.regular).fontSize(9.5).fillColor('#64748b')
-           .text('Gösterilecek veri bulunmuyor.', startX, currentY + 15, { align: 'center', width: availableWidth });
-        currentY += 25;
-    } else {
-        rows.forEach((r, idx) => {
-            if (currentY + rowHeight > pageMaxY) {
-                doc.addPage();
-                currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
-                currentY = drawTableHeader(currentY);
-            }
-
-            const bgColor = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
-            doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
-
-            doc.font(fonts.regular).fontSize(8).fillColor('#0f172a');
-
-            columns.forEach(col => {
-                let val = r[col.key];
-                if (val == null || val === '') val = '-';
-                doc.text(String(val), col.x + 2, currentY + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
-            });
-
-            currentY += rowHeight;
-        });
-    }
-
-    if (summary) {
-        currentY += 10;
-        if (currentY + rowHeight > pageMaxY) {
-            doc.addPage();
-            currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
-            currentY = drawTableHeader(currentY);
-            currentY += 10;
-        }
-        doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke('#f8fafc', '#cbd5e1');
-        doc.font(fonts.regular).fontSize(8.5).fillColor('#0f172a');
-        doc.text(summary, startX + 8, currentY + 4, { width: availableWidth - 16, align: 'left', lineBreak: false });
-        currentY += rowHeight;
-    }
-
-    if (categoryNote && categoryNote.trim()) {
-        const noteText = categoryNote.trim();
-        currentY += 12;
-        if (currentY + 30 > pageMaxY) {
-            doc.addPage();
-            currentY = drawHeader(doc, fonts, reportTitle || 'Rapor', raceName || 'Yarış', subtitle || '', metadata || {}, config);
-            currentY += 10;
-        }
-        doc.font(fonts.bold).fontSize(9).fillColor('#0f172a').text('Not:', startX, currentY);
-        currentY = doc.y + 2;
-        doc.font(fonts.regular).fontSize(8.5).fillColor('#334155').text(noteText, startX, currentY, { width: availableWidth, align: 'left' });
-        currentY = doc.y + 10;
-    }
-
-    drawSignatures(doc, fonts, config, currentY);
-    addFooters(doc, fonts, timeZone, printTime);
-    doc.end();
-}
-
-/**
  * Generate Dynamic Excel using client-configured or dynamic columns and rows
  */
 export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, metadata, config, columns: rawCols, rows, summary, categoryNote, filename }) {
     const inputCols = (rawCols && rawCols.length > 0) ? rawCols : [
-        { key: 'bib_number', label: 'Numara' },
+        { key: 'bib_number', label: 'Sırt No' },
         { key: 'first_name', label: 'Ad' },
         { key: 'last_name', label: 'Soyad' }
     ];
@@ -788,7 +1030,6 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
 
     const ws = XLSX.utils.aoa_to_sheet(sheetRows);
 
-    // Dynamic auto-calculated column widths (wrapText = false)
     ws['!cols'] = inputCols.map(col => {
         let maxLen = String(col.label || col.key || '').length;
         if (rows && rows.length > 0) {
@@ -817,16 +1058,51 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
  * Generate Podium PDF
  */
 export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesData, filename, timeZone = null, printTime = null }) {
-    const doc = new PDFDocument({ size: 'A4', layout: 'portrait', margin: 36, bufferPages: true });
+    const measureDoc = new PDFDocument({ size: 'A4', bufferPages: false });
+    const fonts = setupFonts(measureDoc);
+
+    const rawPodiumCols = [
+        { key: 'pos', label: 'Sıra', minWidth: 30, align: 'center' },
+        { key: 'bib', label: 'Sırt No', minWidth: 38, align: 'center' },
+        { key: 'first_name', label: 'Ad', minWidth: 65, align: 'left' },
+        { key: 'last_name', label: 'Soyad', minWidth: 65, align: 'left' },
+        { key: 'license', label: 'Lisans No', minWidth: 60, align: 'left' },
+        { key: 'team', label: 'Takım', minWidth: 80, align: 'left' },
+        { key: 'time', label: 'Zaman', minWidth: 45, align: 'right' },
+        { key: 'gap', label: 'Fark', minWidth: 38, align: 'right' }
+    ];
+
+    const allPodiumAthletes = (categoriesData || []).flatMap(c => (c.athletes || []).map((r, idx) => ({
+        pos: String(r.position || (idx + 1)),
+        bib: String(r.bib_number != null ? r.bib_number : '-'),
+        first_name: r.first_name || '-',
+        last_name: r.last_name || '-',
+        license: r.license_number || '-',
+        team: r.team || '-',
+        time: r.adjusted_time || '-',
+        gap: r.gap || '-'
+    })));
+
+    const layoutPlan = computeTableLayout(measureDoc, fonts, rawPodiumCols, allPodiumAthletes);
+
+    const doc = new PDFDocument({
+        size: 'A4',
+        layout: layoutPlan.layout,
+        margin: layoutPlan.margin,
+        bufferPages: true
+    });
 
     res.setHeader('Content-Type', 'application/pdf');
     setAttachmentHeader(res, filename || 'podium.pdf');
     doc.pipe(res);
 
-    const fonts = setupFonts(doc);
-    const startX = 36;
-    const availableWidth = doc.page.width - 72;
+    setupFonts(doc);
+
+    const startX = layoutPlan.startX;
+    const availableWidth = layoutPlan.availableWidth;
     const pageMaxY = doc.page.height - 45;
+    const cols = layoutPlan.columns;
+    const fontSize = layoutPlan.fontSize;
 
     function drawPodiumHeader() {
         let currentY = 25;
@@ -883,31 +1159,6 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
     }
 
     let currentY = drawPodiumHeader();
-
-    const rawPodiumCols = [
-        { key: 'pos', label: 'Sıra', minWidth: 30, align: 'center' },
-        { key: 'bib', label: 'Numara', minWidth: 38, align: 'center' },
-        { key: 'first_name', label: 'Ad', minWidth: 65, align: 'left' },
-        { key: 'last_name', label: 'Soyad', minWidth: 65, align: 'left' },
-        { key: 'license', label: 'Lisans No', minWidth: 60, align: 'left' },
-        { key: 'team', label: 'Takım', minWidth: 75, align: 'left' },
-        { key: 'time', label: 'Zaman', minWidth: 45, align: 'right' },
-        { key: 'gap', label: 'Fark', minWidth: 38, align: 'right' }
-    ];
-
-    const allPodiumAthletes = (categoriesData || []).flatMap(c => (c.athletes || []).map((r, idx) => ({
-        pos: String(r.position || (idx + 1)),
-        bib: String(r.bib_number != null ? r.bib_number : '-'),
-        first_name: r.first_name || '-',
-        last_name: r.last_name || '-',
-        license: r.license_number || '-',
-        team: r.team || '-',
-        time: r.adjusted_time || '-',
-        gap: r.gap || '-'
-    })));
-
-    const cols = computeDynamicColumnWidths(doc, fonts, rawPodiumCols, allPodiumAthletes, availableWidth, 8);
-
     const rowHeight = 18;
 
     (categoriesData || []).forEach((catData, catIdx) => {
@@ -920,16 +1171,17 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
             currentY = drawPodiumHeader();
         }
 
-        // Category Name (Left-aligned, prominent above table)
+        // Category Name
         doc.font(fonts.bold).fontSize(10.5).fillColor('#0f172a');
         doc.text(toHeaderUppercase(catName), startX, currentY, { width: availableWidth, align: 'left', lineBreak: false });
         currentY += 16;
 
         // Table Header
         doc.rect(startX, currentY, availableWidth, 18).fillAndStroke('#1e293b', '#1e293b');
-        doc.font(fonts.bold).fontSize(8).fillColor('#ffffff');
+        doc.font(fonts.bold).fontSize(fontSize).fillColor('#ffffff');
         cols.forEach(col => {
-            doc.text(col.label, col.x + 2, currentY + 5, { width: col.width - 4, align: col.align, lineBreak: false, ellipsis: true });
+            const headerText = fitTextToWidth(doc, col.label, col.width - 6, fonts.bold, fontSize);
+            doc.text(headerText, col.x + 3, currentY + 5, { width: col.width - 6, align: col.align, lineBreak: false, height: 18 });
         });
         currentY += 18;
 
@@ -945,26 +1197,38 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
                 doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
 
                 // Rank badge / text
-                doc.font(fonts.bold).fontSize(8.5);
+                doc.font(fonts.bold).fontSize(fontSize + 0.5);
                 if (posNum === 1) doc.fillColor('#ca8a04');
                 else if (posNum === 2) doc.fillColor('#475569');
                 else if (posNum === 3) doc.fillColor('#b45309');
                 else doc.fillColor('#0f172a');
                 doc.text(String(posNum), cols[0].x, currentY + 5, { width: cols[0].width, align: 'center', lineBreak: false });
 
-                doc.font(fonts.regular).fontSize(8).fillColor('#0f172a');
+                doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
                 doc.text(String(r.bib_number != null ? r.bib_number : '-'), cols[1].x, currentY + 5, { width: cols[1].width, align: 'center', lineBreak: false });
-                doc.text(String(r.first_name || '-'), cols[2].x + 2, currentY + 5, { width: cols[2].width - 4, align: 'left', lineBreak: false, ellipsis: true });
-                doc.font(fonts.bold).fontSize(8).fillColor('#0f172a');
-                doc.text(String(r.last_name || '-'), cols[3].x + 2, currentY + 5, { width: cols[3].width - 4, align: 'left', lineBreak: false, ellipsis: true });
-                doc.font(fonts.regular).fontSize(7.5).fillColor('#64748b');
-                doc.text(String(r.license_number || '-'), cols[4].x + 2, currentY + 5, { width: cols[4].width - 4, align: 'left', lineBreak: false, ellipsis: true });
-                doc.font(fonts.regular).fontSize(8).fillColor('#0f172a');
-                doc.text(String(r.team || '-'), cols[5].x + 2, currentY + 5, { width: cols[5].width - 4, align: 'left', lineBreak: false, ellipsis: true });
-                doc.font(fonts.bold).fontSize(8).fillColor('#0f172a');
-                doc.text(String(r.adjusted_time || '-'), cols[6].x, currentY + 5, { width: cols[6].width - 2, align: 'right', lineBreak: false });
-                doc.font(fonts.regular).fontSize(7.5).fillColor('#64748b');
-                doc.text(String(r.gap || '-'), cols[7].x, currentY + 5, { width: cols[7].width - 2, align: 'right', lineBreak: false });
+                
+                const fnText = fitTextToWidth(doc, r.first_name || '-', cols[2].width - 6, fonts.regular, fontSize);
+                doc.text(fnText, cols[2].x + 3, currentY + 5, { width: cols[2].width - 6, align: 'left', lineBreak: false });
+                
+                doc.font(fonts.bold).fontSize(fontSize).fillColor('#0f172a');
+                const lnText = fitTextToWidth(doc, r.last_name || '-', cols[3].width - 6, fonts.bold, fontSize);
+                doc.text(lnText, cols[3].x + 3, currentY + 5, { width: cols[3].width - 6, align: 'left', lineBreak: false });
+                
+                doc.font(fonts.regular).fontSize(fontSize - 0.5).fillColor('#64748b');
+                const licText = fitTextToWidth(doc, r.license_number || '-', cols[4].width - 6, fonts.regular, fontSize - 0.5);
+                doc.text(licText, cols[4].x + 3, currentY + 5, { width: cols[4].width - 6, align: 'left', lineBreak: false });
+                
+                doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
+                const teamText = fitTextToWidth(doc, r.team || '-', cols[5].width - 6, fonts.regular, fontSize);
+                doc.text(teamText, cols[5].x + 3, currentY + 5, { width: cols[5].width - 6, align: 'left', lineBreak: false });
+                
+                doc.font(fonts.bold).fontSize(fontSize).fillColor('#0f172a');
+                const timeText = fitTextToWidth(doc, r.adjusted_time || '-', cols[6].width - 4, fonts.bold, fontSize);
+                doc.text(timeText, cols[6].x + 2, currentY + 5, { width: cols[6].width - 4, align: 'right', lineBreak: false });
+                
+                doc.font(fonts.regular).fontSize(fontSize - 0.5).fillColor('#64748b');
+                const gapText = fitTextToWidth(doc, r.gap || '-', cols[7].width - 4, fonts.regular, fontSize - 0.5);
+                doc.text(gapText, cols[7].x + 2, currentY + 5, { width: cols[7].width - 4, align: 'right', lineBreak: false });
 
                 currentY += rowHeight;
             });
