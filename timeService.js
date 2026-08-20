@@ -292,6 +292,30 @@ export class TimeService {
     }
 
     /**
+     * Formats date to HH:mm:ss.SSS in local system timezone.
+     */
+    static formatTimeWithMs(dateInput = null, tz = null) {
+        const d = this.parseDateInput(dateInput);
+        const timeZone = this.getTimeZone(tz);
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: timeZone,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            fractionalSecondDigits: 3,
+            hour12: false
+        });
+        const parts = formatter.formatToParts(d);
+        const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
+        let hour = getPart('hour');
+        if (hour === '24') hour = '00';
+        const minute = getPart('minute');
+        const second = getPart('second');
+        const frac = getPart('fractionalSecond') || '000';
+        return `${hour}:${minute}:${second}.${frac}`;
+    }
+
+    /**
      * Converts a custom start time string (e.g., "14:45:00" or "14:45") entered in local time zone
      * into a timezone-aware Date object for today (or referenceDate) in the local system time zone.
      */
@@ -349,25 +373,37 @@ export class TimeService {
 
     /**
      * Calculate Time Trial Net Time: Passage Time - Athlete Start Time
-     * Both can be Date, ISO string, HH:MM:SS string, or epoch ms.
+     * Both can be Date, ISO string, HH:MM:SS.mmm string, or epoch ms.
+     * Returns net seconds (>= 0), or -1 if passage time is before athlete start time.
      */
-    static calculateNetTimeSeconds(passageTime, athleteStartTime) {
-        let pMs = this.toEpochMs(passageTime);
-        let sMs = this.toEpochMs(athleteStartTime);
+    static calculateNetTimeSeconds(passageTime, athleteStartTime, tz = null) {
+        let pMs = this.toEpochMs(passageTime, tz);
+        let sMs = this.toEpochMs(athleteStartTime, tz);
 
         if (pMs !== null && sMs !== null) {
-            return Math.max(0.0, (pMs - sMs) / 1000.0);
+            if (pMs < sMs) {
+                return -1.0; // Invalid negative time (passage before athlete start)
+            }
+            return (pMs - sMs) / 1000.0;
         }
         return 0.0;
     }
 
-    static toEpochMs(val) {
+    static toEpochMs(val, tz = null) {
         if (!val) return null;
         if (val instanceof Date) return val.getTime();
         if (typeof val === 'number') return val;
         
         if (typeof val === 'string') {
             const s = val.trim();
+            if (!s || s === '-') return null;
+
+            // Check if it's an ISO date or formatted date (e.g. 2026-08-19T... or 2026-08-19...)
+            if (s.includes('T') || (s.includes('-') && s.length >= 10)) {
+                const dt = this.parseDateInput(s);
+                if (!isNaN(dt.getTime())) return dt.getTime();
+            }
+
             if (s.includes("'") || s.includes('"') || s.includes('h')) {
                 let hours = 0, minutes = 0, seconds = 0, ms = 0;
                 let str = s;
@@ -390,13 +426,17 @@ export class TimeService {
                 } else if (str) {
                     seconds = parseFloat(str) || 0;
                 }
-                return (hours * 3600 + minutes * 60 + seconds + ms) * 1000;
+                return Math.round((hours * 3600 + minutes * 60 + seconds + ms) * 1000);
             }
-            if (s.includes(':') && (s.length === 5 || s.length === 8)) {
-                const parts = s.split(':').map(Number);
-                const secs = (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-                return secs * 1000;
+
+            if (s.includes(':')) {
+                const parts = s.split(':');
+                const h = parseFloat(parts[0]) || 0;
+                const m = parseFloat(parts[1]) || 0;
+                const sec = parts[2] ? (parseFloat(parts[2]) || 0) : 0;
+                return Math.round((h * 3600 + m * 60 + sec) * 1000);
             }
+
             const dt = this.parseDateInput(s);
             if (!isNaN(dt.getTime())) return dt.getTime();
         }

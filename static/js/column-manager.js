@@ -11,6 +11,8 @@ const ColumnManager = (function () {
             { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
             { key: 'team', label: 'Takım', width: 130, visible: true },
             { key: 'category_name', label: 'Kategori', width: 120, visible: true },
+            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: false },
+            { key: 'raw_time', label: 'Kronometre', width: 110, visible: false, align: 'right' },
             { key: 'lap_count', label: 'Tur', width: 60, visible: true },
             { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
             { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
@@ -37,9 +39,11 @@ const ColumnManager = (function () {
             { key: 'first_name', label: 'Ad', width: 120, visible: true },
             { key: 'last_name', label: 'Soyad', width: 120, visible: true },
             { key: 'category_name', label: 'Kategori', width: 120, visible: true },
+            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: true },
             { key: 'lap_number', label: 'Tur', width: 60, visible: true },
             { key: 'raw_time', label: 'Ham Zaman', width: 110, visible: true },
-            { key: 'corrected_time', label: 'Düzeltilmiş Zaman', width: 140, visible: true },
+            { key: 'corrected_time', label: 'Düzeltilmiş / Net Zaman', width: 140, visible: true },
+            { key: 'status_label', label: 'Durum', width: 100, visible: true },
             { key: 'source', label: 'Kaynak', width: 110, visible: true }
         ],
         results: [
@@ -59,6 +63,17 @@ const ColumnManager = (function () {
     };
 
     let activePopup = null;
+
+    function isCurrentRaceTimeTrial() {
+        if (window.ApplicationState && window.ApplicationState.state) {
+            const ar = window.ApplicationState.state.activeRace;
+            const sw = window.ApplicationState.state.stopwatchState;
+            if (ar?.is_time_trial || sw?.is_time_trial) return true;
+            const raceType = (ar?.race_type || '').toLowerCase();
+            if (raceType.includes('zamana karşı') || raceType.includes('time trial')) return true;
+        }
+        return false;
+    }
 
     function getActiveRaceName() {
         if (window.ApplicationState && window.ApplicationState.state) {

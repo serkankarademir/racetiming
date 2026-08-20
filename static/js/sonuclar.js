@@ -88,7 +88,7 @@ function formatWholeSecs(totalSeconds) {
 }
 
 function formatGapSecs(gapSeconds) {
-    if (gapSeconds == null || isNaN(gapSeconds) || gapSeconds < 0) return '-';
+    if (gapSeconds == null || isNaN(gapSeconds) || gapSeconds <= 0.0001) return '-';
     const hrs = Math.floor(gapSeconds / 3600);
     const mins = Math.floor((gapSeconds % 3600) / 60);
     const secs = Math.floor(gapSeconds % 60);
@@ -98,9 +98,9 @@ function formatGapSecs(gapSeconds) {
     if (hrs > 0) {
         str += `${hrs}h${pad(mins)}'${pad(secs)}"`;
     } else {
-        str += `${mins}'${pad(secs)}"`;
+        str += `${pad(mins)}'${pad(secs)}"`;
     }
-    if (ms > 0) {
+    if (ms > 0 || isLapRace === false || activeProjectConfig?.is_time_trial) {
         str += `.${pad(ms, 3)}`;
     }
     return str;

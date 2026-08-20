@@ -56,7 +56,9 @@ function logRowClass(row) {
 }
 
 function setupLogTable() {
-    logTable = createDataTable(document.getElementById('log-table'), {
+    const tableEl = document.getElementById('log-table');
+    if (!tableEl) return;
+    logTable = createDataTable(tableEl, {
         pageKey: 'log',
         columns: [
             { key: 'log_no', label: 'Sıra No', width: 60 },
@@ -78,29 +80,39 @@ function setupLogTable() {
             { key: 'first_name', label: 'Ad', width: 120 },
             { key: 'last_name', label: 'Soyad', width: 120 },
             { key: 'category_name', label: 'Kategori', width: 120 },
+            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, render: (row) => row.athlete_start_time || '-' },
             { key: 'lap_number', label: 'Tur', width: 60 },
             { key: 'raw_time', label: 'Ham Zaman', width: 110 },
             {
                 key: 'corrected_time',
-                label: 'Düzeltilmiş Zaman',
+                label: 'Düzeltilmiş / Net Zaman',
                 width: 140,
                 render: (row) => {
                     if (row.edited && row.original_corrected_time) {
                         return `<span style="text-decoration: line-through; color: #94a3b8; font-size: 0.85em;">${row.original_corrected_time}</span> <span style="color: #0284c7; font-weight: bold;">${row.corrected_time}</span>`;
                     }
-                    return row.corrected_time;
+                    return row.corrected_time || row.net_time || '-';
                 }
+            },
+            {
+                key: 'status_label',
+                label: 'Durum',
+                width: 100,
+                render: (row) => `<span class="status-pill status-${String(row.status_label || '').toLowerCase().replace(/\s+/g, '-')}">${row.status_label || '-'}</span>`
             },
             { key: 'source', label: 'Kaynak', width: 110 },
         ],
         getRows: () => logRows,
         rowClass: logRowClass,
     });
-    logTable.render();
+    if (logTable && typeof logTable.render === 'function') {
+        logTable.render();
+    }
 }
 
 function setupAthleteLogTable() {
-    document.getElementById('athlete-log-table').innerHTML = '';
+    const el = document.getElementById('athlete-log-table');
+    if (el) el.innerHTML = '';
 }
 
 function autoFocusPendingBibInput() {
@@ -115,17 +127,36 @@ function autoFocusPendingBibInput() {
 window.autoFocusPendingBibInput = autoFocusPendingBibInput;
 
 async function loadLogs(shouldFocus = false) {
+    if (!logTable) {
+        setupLogTable();
+    }
+
     const params = new URLSearchParams();
-    const search = document.getElementById('search-box').value.trim();
-    const categoryId = document.getElementById('filter-category').value;
-    const lapNumber = document.getElementById('filter-lap').value;
+    const searchEl = document.getElementById('search-box');
+    const categoryEl = document.getElementById('filter-category');
+    const lapEl = document.getElementById('filter-lap');
+
+    const search = searchEl ? searchEl.value.trim() : '';
+    const categoryId = categoryEl ? categoryEl.value : '';
+    const lapNumber = lapEl ? lapEl.value : '';
 
     if (search) params.append('search', search);
     if (categoryId) params.append('category_id', categoryId);
     if (lapNumber) params.append('lap_number', lapNumber);
 
-    logRows = await api(`/api/logs?${params.toString()}`);
-    logTable.render();
+    try {
+        logRows = await api(`/api/logs?${params.toString()}`);
+    } catch (err) {
+        console.error('Failed to load logs:', err);
+        logRows = [];
+    }
+
+    if (!logTable) {
+        setupLogTable();
+    }
+    if (logTable && typeof logTable.render === 'function') {
+        logTable.render();
+    }
 
     const isPendingFocusRequested = window.location.search.includes('focus=pending') || shouldFocus;
     if (isPendingFocusRequested) {
@@ -360,9 +391,8 @@ document.getElementById('log-table')?.addEventListener('click', async (e) => {
 });
 
 (async function init() {
-    await loadCategories();
-    await loadAthleteOptions();
     setupLogTable();
     setupAthleteLogTable();
+    await Promise.allSettled([loadCategories(), loadAthleteOptions()]);
     await loadLogs();
 })();

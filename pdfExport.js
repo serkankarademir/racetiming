@@ -119,9 +119,9 @@ function applySmartAbbreviations(str, level = 1) {
  * 4. Truncates cleanly with '...' using exact font glyph width measurement.
  */
 export function fitTextToWidth(doc, text, maxWidth, fontName, fontSize) {
-    if (text == null || text === '') return '-';
+    if (text == null || text === '') return '';
     let str = String(text).trim();
-    if (!str) return '-';
+    if (!str) return '';
     if (maxWidth <= 4) return '';
 
     doc.font(fontName).fontSize(fontSize);
@@ -165,6 +165,205 @@ export function fitTextToWidth(doc, text, maxWidth, fontName, fontSize) {
     }
 
     return (bestFit || shortened.slice(0, 1)) + ellipsis;
+}
+
+/**
+ * Centralized result export formatter for both PDF and Excel exports.
+ * 
+ * Rules:
+ * 1. OTL Athletes:
+ *    - Position / Status = "OTL"
+ *    - Tur / Laps = "" (blank)
+ *    - Zaman / Time = "" (blank)
+ *    - Fark / Gap = "" (blank)
+ *    - Ort. Hız / Speed = "" (blank)
+ *    - Suppresses all timing, net time, elapsed time, and lap deficit data in reports.
+ * 
+ * 2. Incomplete Lap Athletes (Turlu Yarış, completed laps < required laps, status not OTL/DNF/DNS/DQ):
+ *    - Position = normal position rank
+ *    - Tur / Laps = missing lap info (e.g. "-1 Lap", "-2 Lap", "-3 Lap")
+ *    - Zaman / Time = "" (blank)
+ *    - Fark / Gap = "" (blank)
+ *    - Ort. Hız / Speed = "" (blank)
+ * 
+ * 3. Non-Finishers (DNF, DNS, DQ, NOT_STARTED):
+ *    - Position / Status = "DNF" / "DNS" / "DQ" / "DNS"
+ *    - Tur / Laps = "" (blank)
+ *    - Zaman / Time = "" (blank)
+ *    - Fark / Gap = "" (blank)
+ *    - Ort. Hız / Speed = "" (blank)
+ * 
+ * 4. Normal Finished Athletes:
+ *    - Position = entry.position
+ *    - Tur / Laps = completed lap count
+ *    - Zaman / Time = entry.adjusted_time
+ *    - Fark / Gap = entry.gap
+ *    - Ort. Hız / Speed = formatted average speed
+ */
+export function formatResultForExport(entry, config, category, allCategories = [], isOverall = false) {
+    if (!entry) return {};
+
+    const status = String(entry.status || '').toLowerCase().trim();
+    const isLapRace = config?.is_lap_race !== false && (config?.race_type === 'turlu' || config?.race_type === 'Yol Yarışı' || config?.is_lap_race === true);
+
+    const cat = category || (allCategories || []).find(c => 
+        (c.name && entry.category_name && c.name.toLowerCase() === entry.category_name.toLowerCase()) ||
+        (c.id != null && entry.category_id != null && c.id === entry.category_id)
+    );
+
+    let reqLaps = cat ? parseInt(cat.number_of_laps || cat.laps, 10) : 0;
+    if ((!reqLaps || isNaN(reqLaps) || reqLaps <= 0) && entry.category_total_laps) {
+        reqLaps = parseInt(entry.category_total_laps, 10) || 0;
+    }
+
+    const isOtl = (status === 'otl');
+    const isDnf = (status === 'dnf');
+    const isDns = (status === 'dns');
+    const isDq = (status === 'dq');
+    const isNotStarted = (status === 'not_started');
+    const isNonFinisher = isDnf || isDns || isDq || isNotStarted;
+
+    let isIncompleteLap = false;
+    let missingLapCount = 0;
+
+    if (!isOtl && !isNonFinisher && isLapRace) {
+        if (reqLaps > 0 && entry.laps_completed != null && entry.laps_completed < reqLaps && entry.laps_completed >= 0) {
+            isIncompleteLap = true;
+            missingLapCount = reqLaps - entry.laps_completed;
+        } else if (entry.gap && typeof entry.gap === 'string' && /-\s*\d+\s*Lap/i.test(entry.gap)) {
+            isIncompleteLap = true;
+            const match = entry.gap.match(/\d+/);
+            missingLapCount = match ? parseInt(match[0], 10) : 1;
+        }
+    }
+
+    let posStr = '';
+    let lapDisplay = '';
+    let timeDisplay = '';
+    let gapDisplay = '';
+    let speedDisplay = '';
+
+    if (isOtl) {
+        posStr = 'OTL';
+        lapDisplay = '';
+        timeDisplay = '';
+        gapDisplay = '';
+        speedDisplay = '';
+    } else if (isDnf) {
+        posStr = 'DNF';
+        lapDisplay = '';
+        timeDisplay = '';
+        gapDisplay = '';
+        speedDisplay = '';
+    } else if (isDns || isNotStarted) {
+        posStr = 'DNS';
+        lapDisplay = '';
+        timeDisplay = '';
+        gapDisplay = '';
+        speedDisplay = '';
+    } else if (isDq) {
+        posStr = 'DQ';
+        lapDisplay = '';
+        timeDisplay = '';
+        gapDisplay = '';
+        speedDisplay = '';
+    } else if (isIncompleteLap) {
+        posStr = String(entry.position != null ? entry.position : '-');
+        lapDisplay = isLapRace ? String(entry.laps_completed != null ? entry.laps_completed : (reqLaps > missingLapCount ? reqLaps - missingLapCount : '')) : '';
+        timeDisplay = '';
+        gapDisplay = missingLapCount === 1 ? '-1 Lap' : `-${missingLapCount} Laps`;
+        speedDisplay = '';
+    } else {
+        // Normal finished athlete
+        posStr = String(entry.position != null ? entry.position : '-');
+        lapDisplay = isLapRace ? String(entry.laps_completed != null ? entry.laps_completed : (reqLaps || '-')) : '';
+        timeDisplay = entry.adjusted_time || '';
+        gapDisplay = entry.gap || '';
+        speedDisplay = (entry.adjusted_seconds > 0 && entry.avg_speed_kmh != null && !isNaN(entry.avg_speed_kmh))
+            ? Number(entry.avg_speed_kmh).toFixed(2)
+            : (entry.avg_speed || '');
+    }
+
+    const bibStr = String(entry.bib_number != null ? entry.bib_number : '');
+    const firstName = entry.first_name || '';
+    const lastName = entry.last_name || '';
+    const fullName = `${firstName} ${lastName}`.trim();
+    const licenseNo = entry.license_number || '';
+    const teamName = entry.team || '';
+    const birthYear = String(entry.birth_year != null ? entry.birth_year : '');
+    const categoryName = entry.category_name || (cat ? cat.name : '');
+    const chipNo = String(entry.chip_number || entry.chip_id || '');
+
+    return {
+        // Standard position keys
+        position: posStr,
+        pos: posStr,
+        sira: posStr,
+        _row: posStr,
+
+        // Bib keys
+        bib: bibStr,
+        bib_number: bibStr,
+        sirt_no: bibStr,
+        numara: bibStr,
+
+        // Name keys
+        first_name: firstName,
+        ad: firstName,
+        last_name: lastName,
+        soyad: lastName,
+        full_name: fullName,
+        ad_soyad: fullName,
+        athlete_name: fullName,
+
+        // License, Team, Birth year
+        license: licenseNo,
+        license_number: licenseNo,
+        lisans: licenseNo,
+        lisans_no: licenseNo,
+        team: teamName,
+        takim: teamName,
+        birth_year: birthYear,
+        d_yili: birthYear,
+        dogum_yili: birthYear,
+
+        // Category
+        category: categoryName,
+        category_name: categoryName,
+        kategori: categoryName,
+        chip_number: chipNo,
+        chip_id: chipNo,
+
+        // Lap keys
+        laps: lapDisplay,
+        laps_completed: lapDisplay,
+        lap_count: lapDisplay,
+        tur: lapDisplay,
+        tur_sayisi: lapDisplay,
+
+        // Time keys
+        time: timeDisplay,
+        adjusted_time: timeDisplay,
+        elapsed_time: timeDisplay,
+        zaman: timeDisplay,
+        net_zaman: timeDisplay,
+
+        // Gap keys
+        gap: gapDisplay,
+        fark: gapDisplay,
+
+        // Speed keys
+        avg_speed: speedDisplay,
+        avg_speed_kmh: speedDisplay,
+        ort_hiz: speedDisplay,
+        hiz: speedDisplay,
+
+        // Metadata flags
+        status: status,
+        is_otl: isOtl,
+        is_incomplete_lap: isIncompleteLap,
+        missing_laps: missingLapCount
+    };
 }
 
 /**
@@ -716,14 +915,15 @@ export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metad
 
             columns.forEach(col => {
                 let val = r[col.key];
-                if (val == null || val === '') val = '-';
                 const cellText = fitTextToWidth(doc, val, col.width - 6, fonts.regular, fontSize);
-                doc.text(cellText, col.x + 3, currentY + 5, {
-                    width: col.width - 6,
-                    align: col.align,
-                    lineBreak: false,
-                    height: rowHeight
-                });
+                if (cellText) {
+                    doc.text(cellText, col.x + 3, currentY + 5, {
+                        width: col.width - 6,
+                        align: col.align,
+                        lineBreak: false,
+                        height: rowHeight
+                    });
+                }
             });
 
             currentY += rowHeight;
@@ -825,20 +1025,7 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         { key: 'avg_speed', label: 'Ort. Hız', minWidth: 42, align: 'center' }
     );
 
-    const resultRowObjs = rankedEntries.map(e => ({
-        position: String(e.position || '-'),
-        bib: String(e.bib_number || '-'),
-        first_name: e.first_name || '-',
-        last_name: e.last_name || '-',
-        license: e.license_number || '-',
-        team: e.team || '-',
-        birth_year: String(e.birth_year || '-'),
-        category: e.category_name || '-',
-        laps: isLapRace ? String(e.laps_completed ?? '-') : '-',
-        time: e.adjusted_time || '-',
-        gap: e.gap || '-',
-        avg_speed: (e.adjusted_seconds > 0 && e.avg_speed_kmh != null) ? Number(e.avg_speed_kmh).toFixed(2) : (e.avg_speed || '-')
-    }));
+    const resultRowObjs = rankedEntries.map(e => formatResultForExport(e, config, category, data?.categories || [], isOverall));
 
     const measureDoc = new PDFDocument({ size: 'A4', bufferPages: false });
     const fonts = setupFonts(measureDoc);
@@ -894,10 +1081,11 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
     let otlCount = 0;
 
     rankedEntries.forEach((e, idx) => {
-        if (e.status === 'dns') dnsCount++;
-        else if (e.status === 'dnf') dnfCount++;
-        else if (e.status === 'dq') dqCount++;
-        else if (e.status === 'otl') otlCount++;
+        const s = String(e.status || '').toLowerCase();
+        if (s === 'dns' || s === 'not_started') dnsCount++;
+        else if (s === 'dnf') dnfCount++;
+        else if (s === 'dq') dqCount++;
+        else if (s === 'otl') otlCount++;
         else finishedCount++;
 
         if (currentY + rowHeight > pageMaxY) {
@@ -914,14 +1102,16 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         const rowValues = resultRowObjs[idx];
 
         columns.forEach(col => {
-            const rawVal = rowValues[col.key] || '-';
+            const rawVal = rowValues ? rowValues[col.key] : '';
             const cellText = fitTextToWidth(doc, rawVal, col.width - 6, fonts.regular, fontSize);
-            doc.text(cellText, col.x + 3, currentY + 5, {
-                width: col.width - 6,
-                align: col.align,
-                lineBreak: false,
-                height: rowHeight
-            });
+            if (cellText) {
+                doc.text(cellText, col.x + 3, currentY + 5, {
+                    width: col.width - 6,
+                    align: col.align,
+                    lineBreak: false,
+                    height: rowHeight
+                });
+            }
         });
 
         currentY += rowHeight;

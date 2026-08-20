@@ -440,24 +440,109 @@ function getCombinedAllCategoriesGroup() {
 
     function timeToSeconds(timeStr) {
         if (!timeStr || timeStr === '-') return 99999999;
-        const parts = String(timeStr).split(':').map(Number);
-        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-        if (parts.length === 2) return parts[0] * 60 + parts[1];
-        return parseFloat(timeStr) || 99999999;
+        let str = String(timeStr).trim();
+        if (str.startsWith('+')) str = str.substring(1);
+        let hours = 0;
+        if (str.includes('h')) {
+            const parts = str.split('h');
+            hours = parseFloat(parts[0]) || 0;
+            str = parts[1] || '';
+        }
+        if (str.includes("'") || str.includes('"')) {
+            let minutes = 0, seconds = 0, ms = 0;
+            if (str.includes("'")) {
+                const mParts = str.split("'");
+                minutes = parseFloat(mParts[0]) || 0;
+                str = mParts[1] || '';
+            }
+            if (str.includes('"')) {
+                const secParts = str.split('"');
+                seconds = parseFloat(secParts[0]) || 0;
+                if (secParts[1] && secParts[1].startsWith('.')) {
+                    ms = parseFloat(secParts[1]) || 0;
+                }
+            } else if (str) {
+                seconds = parseFloat(str) || 0;
+            }
+            return hours * 3600 + minutes * 60 + seconds + ms;
+        }
+        if (str.includes(':')) {
+            const parts = str.split(':').map(Number);
+            let secAcc = 0.0;
+            for (const part of parts) {
+                if (!isNaN(part)) secAcc = secAcc * 60 + part;
+            }
+            return hours * 3600 + secAcc;
+        }
+        return parseFloat(str) || 99999999;
     }
 
-    // Sort active tier: lap_count DESC, elapsed_time ASC
-    combined.active.sort((a, b) => {
-        if (b.lap_count !== a.lap_count) {
-            return b.lap_count - a.lap_count;
+    function getClientRaceType() {
+        if (window.ApplicationState && window.ApplicationState.state) {
+            const ar = window.ApplicationState.state.activeRace;
+            const sw = window.ApplicationState.state.stopwatchState;
+            if (ar?.is_time_trial || sw?.is_time_trial) return 'zamana_karsi';
+            const raceType = (ar?.race_type || '').toLowerCase();
+            if (raceType.includes('zamana karşı') || raceType.includes('zamana karsi') || raceType.includes('time trial')) return 'zamana_karsi';
+            if (raceType.includes('tek geçiş') || raceType.includes('tek gecis') || raceType.includes('point to point') || ar?.is_lap_race === false) return 'tek_gecis';
         }
-        return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
-    });
+        return 'turlu';
+    }
 
-    // Assign overall rank 1..N for active tier
-    combined.active.forEach((e, idx) => {
-        e.category_position = idx + 1;
-    });
+    const clientRaceType = getClientRaceType();
+
+    if (clientRaceType === 'zamana_karsi') {
+        combined.active.sort((a, b) => {
+            const aFin = a.status === 'finished' && a.elapsed_time && a.elapsed_time !== '-';
+            const bFin = b.status === 'finished' && b.elapsed_time && b.elapsed_time !== '-';
+            if (aFin && !bFin) return -1;
+            if (!aFin && bFin) return 1;
+            if (aFin && bFin) {
+                return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+        });
+
+        let rankCount = 0;
+        combined.active.forEach(e => {
+            if (e.status === 'finished' && e.elapsed_time && e.elapsed_time !== '-') {
+                rankCount++;
+                e.category_position = rankCount;
+            } else {
+                e.category_position = '-';
+            }
+        });
+    } else if (clientRaceType === 'tek_gecis') {
+        combined.active.sort((a, b) => {
+            const aFin = (a.status === 'finished' || (a.lap_count && a.lap_count >= 1)) && a.elapsed_time && a.elapsed_time !== '-';
+            const bFin = (b.status === 'finished' || (b.lap_count && b.lap_count >= 1)) && b.elapsed_time && b.elapsed_time !== '-';
+            if (aFin && !bFin) return -1;
+            if (!aFin && bFin) return 1;
+            if (aFin && bFin) {
+                return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+        });
+
+        combined.active.forEach((e, idx) => {
+            e.category_position = idx + 1;
+        });
+    } else {
+        // Turlu Yarış: Sort active tier by lap_count DESC, elapsed_time ASC
+        combined.active.sort((a, b) => {
+            const lapsA = Number(a.lap_count) || 0;
+            const lapsB = Number(b.lap_count) || 0;
+            if (lapsB !== lapsA) {
+                return lapsB - lapsA;
+            }
+            return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+        });
+
+        // Assign overall rank 1..N for active tier
+        combined.active.forEach((e, idx) => {
+            e.category_position = idx + 1;
+        });
+    }
 
     // Sort OTL group: latest OTL first (otl_timestamp DESC)
     combined.otl.sort((a, b) => {
@@ -520,7 +605,7 @@ function renderCategoryTable(category, groups) {
     }
 
     allRows.forEach(e => {
-        const touched = e.lap_count > 0 || ['dnf', 'dns', 'dq'].includes(e.status);
+        const touched = e.lap_count > 0 || ['dnf', 'dns', 'dq'].includes(e.status) || e.status === 'started';
         const catNameForUnknown = e.category_name || category;
         const isUnknown = e.is_unknown || e.first_name === 'Unknown' || e.last_name === 'Unknown' || catNameForUnknown === 'Unknown';
         const rowClass = statusRowClass(e.status, touched, isUnknown);
@@ -530,6 +615,8 @@ function renderCategoryTable(category, groups) {
         let statusBadgeHtml = '<span class="status-pill status-registered">Kayıtlı</span>';
         if (e.status === 'finished') {
             statusBadgeHtml = '<span class="status-pill status-finished">Bitirdi 🏁</span>';
+        } else if (e.status === 'started') {
+            statusBadgeHtml = '<span class="status-pill status-active">Start Aldı</span>';
         } else if (e.status === 'dnf') {
             statusBadgeHtml = '<span class="status-pill status-dnf">DNF</span>';
         } else if (e.status === 'dns') {
@@ -571,6 +658,12 @@ function renderCategoryTable(category, groups) {
                     break;
                 case 'lap_count':
                     val = e.lap_count != null && e.lap_count !== '' ? e.lap_count : (e.status === 'otl' ? '-' : 0);
+                    break;
+                case 'athlete_start_time':
+                    val = e.athlete_start_time || '-';
+                    break;
+                case 'raw_time':
+                    val = e.raw_time || '-';
                     break;
                 case 'elapsed_time':
                     val = e.elapsed_time || '-';

@@ -694,14 +694,17 @@ document.getElementById('btnCreateMissingCategories')?.addEventListener('click',
         if (messageEl) {
             messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
             let summaryText = 'İçe aktarma tamamlandı.';
-            if (data.imported !== undefined) {
-                summaryText += ` ${data.imported} sporcu başarıyla içe aktarıldı.`;
+            if (data.imported !== undefined && data.imported > 0) {
+                summaryText += ` ${data.imported} sporcu eklendi.`;
+            }
+            if (data.updated !== undefined && data.updated > 0) {
+                summaryText += ` ${data.updated} sporcu güncellendi.`;
             }
             if (data.createdCategories && data.createdCategories.length > 0) {
                 summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
             }
             if (data.errors && data.errors.length > 0) {
-                summaryText += ` (${data.errors.length} satırda hata var: ${data.errors.join('; ')})`;
+                summaryText += ` (${data.errors.length} uyarı: ${data.errors.join('; ')})`;
             }
             messageEl.textContent = summaryText;
         }
@@ -759,14 +762,17 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
             if (messageEl) {
                 messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
                 let summaryText = 'İçe aktarma tamamlandı.';
-                if (data.imported !== undefined) {
-                    summaryText += ` ${data.imported} sporcu başarıyla içe aktarıldı.`;
+                if (data.imported !== undefined && data.imported > 0) {
+                    summaryText += ` ${data.imported} sporcu eklendi.`;
+                }
+                if (data.updated !== undefined && data.updated > 0) {
+                    summaryText += ` ${data.updated} sporcu güncellendi.`;
                 }
                 if (data.createdCategories && data.createdCategories.length > 0) {
                     summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
                 }
                 if (data.errors && data.errors.length > 0) {
-                    summaryText += ` (${data.errors.length} satırda hata var: ${data.errors.join('; ')})`;
+                    summaryText += ` (${data.errors.length} uyarı: ${data.errors.join('; ')})`;
                 }
                 messageEl.textContent = summaryText;
             }

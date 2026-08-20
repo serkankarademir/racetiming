@@ -326,9 +326,18 @@ document.getElementById('cat_first_lap_different')?.addEventListener('change', (
 
 // --- Modern Race Modal: Create & Edit ---
 let isEditingRace = false;
+let isRaceConfigModalOpen = false;
+
+function handleRaceConfigModalKeyDown(e) {
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRaceConfigModal();
+    }
+}
 
 function openRaceConfigModal(isEdit = false) {
     isEditingRace = isEdit;
+    isRaceConfigModalOpen = true;
     const modal = document.getElementById('raceConfigModalOverlay');
     if (!modal) return;
 
@@ -411,19 +420,29 @@ function openRaceConfigModal(isEdit = false) {
         modal.classList.add('active');
     });
 
+    document.addEventListener('keydown', handleRaceConfigModalKeyDown);
+
     setTimeout(() => {
         document.getElementById('modal_race_name')?.focus();
     }, 80);
 }
 
 function closeRaceConfigModal() {
+    isRaceConfigModalOpen = false;
+    isEditingRace = false;
     const modal = document.getElementById('raceConfigModalOverlay');
     if (modal) {
         modal.classList.remove('active');
-        setTimeout(() => {
-            modal.style.display = 'none';
-        }, 150);
+        modal.style.display = 'none';
     }
+
+    const msgEl = document.getElementById('race-config-form-mesaj');
+    const errName = document.getElementById('err_modal_race_name');
+    if (msgEl) msgEl.textContent = '';
+    if (errName) errName.textContent = '';
+    document.getElementById('modal_race_name')?.classList.remove('has-error');
+
+    document.removeEventListener('keydown', handleRaceConfigModalKeyDown);
 }
 
 document.getElementById('modal_is_lap_race')?.addEventListener('change', (e) => {
@@ -434,12 +453,6 @@ document.getElementById('modal_is_lap_race')?.addEventListener('change', (e) => 
 
 document.getElementById('btnCloseRaceConfigModal')?.addEventListener('click', closeRaceConfigModal);
 document.getElementById('btnCancelRaceConfigModal')?.addEventListener('click', closeRaceConfigModal);
-
-document.getElementById('raceConfigModalOverlay')?.addEventListener('click', (e) => {
-    if (e.target.id === 'raceConfigModalOverlay') {
-        closeRaceConfigModal();
-    }
-});
 
 document.getElementById('race-config-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -847,6 +860,8 @@ function resetCategoryForm() {
     updateCategoryFieldsVisibility(isLap);
 }
 
+let isCategoryModalOpen = false;
+
 function openCategoryModal(isEdit = false, catData = null) {
     if (!activeProject) {
         dialogs.alert('Önce bir yarış oluşturmalı veya açmalısınız.');
@@ -855,6 +870,7 @@ function openCategoryModal(isEdit = false, catData = null) {
     const modal = document.getElementById('categoryModalOverlay');
     if (!modal) return;
 
+    isCategoryModalOpen = true;
     clearCategoryErrors();
 
     const titleEl = document.getElementById('categoryModalTitle');
@@ -890,12 +906,11 @@ function openCategoryModal(isEdit = false, catData = null) {
 }
 
 function closeCategoryModal() {
+    isCategoryModalOpen = false;
     const modal = document.getElementById('categoryModalOverlay');
     if (modal) {
         modal.classList.remove('active');
-        setTimeout(() => {
-            modal.style.display = 'none';
-        }, 150);
+        modal.style.display = 'none';
     }
 
     clearCategoryErrors();
@@ -918,12 +933,6 @@ document.getElementById('btn-open-add-category-modal')?.addEventListener('click'
 
 document.getElementById('btnCloseCategoryModal')?.addEventListener('click', closeCategoryModal);
 document.getElementById('cat-cancel-modal')?.addEventListener('click', closeCategoryModal);
-
-document.getElementById('categoryModalOverlay')?.addEventListener('click', (e) => {
-    if (e.target.id === 'categoryModalOverlay') {
-        closeCategoryModal();
-    }
-});
 
 document.getElementById('category-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
