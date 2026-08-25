@@ -11,8 +11,11 @@ const filterState = {
     search: '',
     viewMode: 'all', // 'all', 'category', 'team'
     categoryId: null, // null = uninitialized (picks first category on load), '' = Tüm Sporcular, 'id' = specific category
+    subcategoryId: null, // null = all in category, 'id' = specific subcategory
     team: ''         // team name as string, '' for all
 };
+
+let activeProjectConfig = null;
 
 window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
 var clientTZ = window.clientTZ;
@@ -35,28 +38,72 @@ async function api(path, options = {}) {
     return data;
 }
 
+function updateSubcategoryDropdown(selectedCatId, selectedSubId = null) {
+    const subSelect = document.getElementById('subcategory_id');
+    const subGroup = document.getElementById('subcat_form_group');
+    if (!subSelect) return;
+
+    const cat = categories.find(c => String(c.id) === String(selectedCatId));
+    const subcategories = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories : [];
+
+    if (subcategories.length === 0) {
+        subSelect.innerHTML = '<option value="">Alt Kategori Yok</option>';
+        subSelect.value = '';
+        if (subGroup) subGroup.style.display = 'none';
+        return;
+    }
+
+    if (subGroup) subGroup.style.display = 'block';
+    let html = '<option value="">Alt Kategori Seçiniz (Opsiyonel)</option>';
+    subcategories.forEach(s => {
+        html += `<option value="${s.id}">${escapeHtml(s.name)}</option>`;
+    });
+    subSelect.innerHTML = html;
+    subSelect.value = selectedSubId ? String(selectedSubId) : '';
+}
+
 let lastCategoriesJson = '';
 async function loadCategories() {
-    categories = await api('/api/categories');
+    const [cats, pData] = await Promise.all([
+        api('/api/categories'),
+        api('/api/project').catch(() => null)
+    ]);
+    categories = cats || [];
+    if (pData && pData.active) {
+        activeProjectConfig = pData.active;
+        window.activeProjectConfig = pData.active;
+    }
 
-    // First time opening Sporcular: select the first category.
-    // Subsequent updates: preserve whatever category or Tüm Sporcular ('') the user selected.
+    // First time opening Sporcular: select the first category if subcategories enabled, or maintain state.
+    const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
     if (filterState.categoryId === null || filterState.categoryId === undefined) {
-        if (categories && categories.length > 0) {
+        if (hasSubcats && categories && categories.length > 0) {
             filterState.categoryId = String(categories[0].id);
+            filterState.subcategoryId = null;
+            filterState.viewMode = 'category';
+        } else if (categories && categories.length > 0) {
+            filterState.categoryId = String(categories[0].id);
+            filterState.subcategoryId = null;
             filterState.viewMode = 'category';
         } else {
             filterState.categoryId = '';
+            filterState.subcategoryId = null;
             filterState.viewMode = 'all';
         }
     } else if (filterState.categoryId === '') {
-        // User selected Tüm Sporcular: PRESERVED
-        filterState.categoryId = '';
+        if (hasSubcats && categories && categories.length > 0) {
+            filterState.categoryId = String(categories[0].id);
+            filterState.subcategoryId = null;
+        } else {
+            filterState.categoryId = '';
+            filterState.subcategoryId = null;
+        }
     } else if (categories && categories.some(c => String(c.id) === String(filterState.categoryId))) {
         // User selected specific category: PRESERVED
     } else {
         // Only if category was deleted: fallback to first category
         filterState.categoryId = (categories && categories.length > 0) ? String(categories[0].id) : '';
+        filterState.subcategoryId = null;
     }
 
     // Populate modal form dropdown
@@ -64,22 +111,46 @@ async function loadCategories() {
     if (formSelect) {
         let formHtml = categories.length === 0 ? '<option value="">Kategori Yok</option>' : '';
         categories.forEach(cat => {
-            formHtml += `<option value="${cat.id}">${cat.name}</option>`;
+            formHtml += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
         });
         formSelect.innerHTML = formHtml;
+        if (!formSelect.dataset.listenerBound) {
+            formSelect.addEventListener('change', () => {
+                updateSubcategoryDropdown(formSelect.value);
+            });
+            formSelect.dataset.listenerBound = 'true';
+        }
+        updateSubcategoryDropdown(formSelect.value);
     }
 
-    // Populate filter dropdown if list changed
-    const currentCatJson = JSON.stringify(categories);
+    // Populate filter dropdown
     const filterSelect = document.getElementById('filter-category');
-    if (filterSelect && currentCatJson !== lastCategoriesJson) {
-        lastCategoriesJson = currentCatJson;
-        let filterHtml = '<option value="">Tüm Kategoriler</option>';
+    if (filterSelect) {
+        let filterHtml = hasSubcats ? '' : '<option value="">Tüm Kategoriler</option>';
         categories.forEach(cat => {
-            filterHtml += `<option value="${cat.id}">${cat.name}</option>`;
+            if (hasSubcats) {
+                filterHtml += `<option value="cat_${cat.id}" style="font-weight: 600;">▼ ${escapeHtml(cat.name)} (Tüm Sporcular)</option>`;
+                if (Array.isArray(cat.subcategories)) {
+                    cat.subcategories.forEach(sub => {
+                        filterHtml += `<option value="sub_${cat.id}_${sub.id}">&nbsp;&nbsp;&nbsp;&nbsp;↳ ${escapeHtml(sub.name)}</option>`;
+                    });
+                }
+            } else {
+                filterHtml += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
+            }
         });
         filterSelect.innerHTML = filterHtml;
-        filterSelect.value = filterState.categoryId || '';
+        if (hasSubcats) {
+            if (filterState.subcategoryId) {
+                filterSelect.value = `sub_${filterState.categoryId}_${filterState.subcategoryId}`;
+            } else if (filterState.categoryId) {
+                filterSelect.value = `cat_${filterState.categoryId}`;
+            } else {
+                filterSelect.value = categories.length > 0 ? `cat_${categories[0].id}` : '';
+            }
+        } else {
+            filterSelect.value = filterState.categoryId || '';
+        }
     }
 
     renderCategoryTabsNav();
@@ -88,30 +159,81 @@ async function loadCategories() {
 function renderCategoryTabsNav() {
     const tabsBar = document.getElementById('athletesCategoryTabsBar');
     const wrapper = document.getElementById('athletesCategoryTabsWrapper');
+    const subtabsBar = document.getElementById('athletesSubcategoryTabsBar');
+    const subWrapper = document.getElementById('athletesSubcategoryTabsWrapper');
     if (!tabsBar || !wrapper) return;
 
     if (!categories || categories.length === 0) {
         tabsBar.style.display = 'none';
+        if (subtabsBar) subtabsBar.style.display = 'none';
         return;
     }
 
     tabsBar.style.display = 'block';
+    const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
 
-    let html = `<button type="button" class="category-tab ${!filterState.categoryId ? 'active' : ''}" data-category-id="">
-        <span class="tab-name">Tüm Sporcular</span>
-    </button>`;
+    if (hasSubcats) {
+        // ROW 1: Main categories ONLY
+        if (!filterState.categoryId || !categories.some(c => String(c.id) === String(filterState.categoryId))) {
+            filterState.categoryId = String(categories[0].id);
+            filterState.subcategoryId = null;
+        }
 
-    categories.forEach(cat => {
-        const isActive = String(cat.id) === String(filterState.categoryId);
-        const color = cat.color || '#4f46e5';
-        const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
-        html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
-            <span class="tab-name">${cat.name}</span>
-            ${colorBarHtml}
+        let html = '';
+        categories.forEach(cat => {
+            const isActive = String(cat.id) === String(filterState.categoryId);
+            const color = cat.color || '#4f46e5';
+            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
+            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
+                <span class="tab-name">${escapeHtml(cat.name)}</span>
+                ${colorBarHtml}
+            </button>`;
+        });
+        wrapper.innerHTML = html;
+
+        // ROW 2: [Tüm Sporcular] + subcategories of selected main category
+        if (subtabsBar && subWrapper) {
+            subtabsBar.style.display = 'block';
+            const currentCatObj = categories.find(c => String(c.id) === String(filterState.categoryId));
+            const subList = (currentCatObj && Array.isArray(currentCatObj.subcategories)) ? currentCatObj.subcategories : [];
+
+            if (filterState.subcategoryId && !subList.some(s => String(s.id) === String(filterState.subcategoryId))) {
+                filterState.subcategoryId = null;
+            }
+
+            let subHtml = `<button type="button" class="category-tab ${!filterState.subcategoryId ? 'active' : ''}" data-subcat-id="__all__">
+                <span class="tab-name">Tüm Sporcular</span>
+            </button>`;
+
+            subList.forEach(sub => {
+                const isSubActive = String(filterState.subcategoryId) === String(sub.id);
+                subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat-id="${sub.id}">
+                    <span class="tab-name">${escapeHtml(sub.name)}</span>
+                </button>`;
+            });
+
+            subWrapper.innerHTML = subHtml;
+        }
+    } else {
+        // Flat mode
+        if (subtabsBar) subtabsBar.style.display = 'none';
+
+        let html = `<button type="button" class="category-tab ${!filterState.categoryId && !filterState.subcategoryId ? 'active' : ''}" data-category-id="">
+            <span class="tab-name">Tüm Sporcular</span>
         </button>`;
-    });
 
-    wrapper.innerHTML = html;
+        categories.forEach(cat => {
+            const isActive = String(cat.id) === String(filterState.categoryId) && !filterState.subcategoryId;
+            const color = cat.color || '#4f46e5';
+            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
+            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
+                <span class="tab-name">${escapeHtml(cat.name)}</span>
+                ${colorBarHtml}
+            </button>`;
+        });
+
+        wrapper.innerHTML = html;
+    }
 }
 
 function syncFilterUIDisplay() {
@@ -125,17 +247,56 @@ function syncFilterUIDisplay() {
     if (viewSelect) viewSelect.value = filterState.viewMode;
 
     const filterCategory = document.getElementById('filter-category');
-    if (filterCategory) filterCategory.value = filterState.categoryId || '';
+    const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
+
+    if (filterCategory) {
+        if (hasSubcats) {
+            if (filterState.subcategoryId) {
+                filterCategory.value = `sub_${filterState.categoryId}_${filterState.subcategoryId}`;
+            } else if (filterState.categoryId) {
+                filterCategory.value = `cat_${filterState.categoryId}`;
+            } else {
+                filterCategory.value = '';
+            }
+        } else {
+            filterCategory.value = filterState.categoryId || '';
+        }
+    }
 
     const filterTeam = document.getElementById('filter-team');
     if (filterTeam) filterTeam.value = filterState.team || '';
 
-    // Sync active tabs
+    // Sync active tabs on Row 1
     const wrapper = document.getElementById('athletesCategoryTabsWrapper');
     if (wrapper) {
         wrapper.querySelectorAll('.category-tab').forEach(btn => {
             const catId = btn.dataset.categoryId || '';
-            if (String(catId) === String(filterState.categoryId || '')) {
+            if (hasSubcats) {
+                if (String(catId) === String(filterState.categoryId || '')) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            } else {
+                if (String(catId) === String(filterState.categoryId || '') && !filterState.subcategoryId) {
+                    btn.classList.add('active');
+                } else if (!catId && !filterState.categoryId && !filterState.subcategoryId) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            }
+        });
+    }
+
+    // Sync active tabs on Row 2
+    const subWrapper = document.getElementById('athletesSubcategoryTabsWrapper');
+    if (subWrapper) {
+        subWrapper.querySelectorAll('.category-tab').forEach(btn => {
+            const subId = btn.dataset.subcatId;
+            if (subId === '__all__' && !filterState.subcategoryId) {
+                btn.classList.add('active');
+            } else if (subId && String(subId) === String(filterState.subcategoryId)) {
                 btn.classList.add('active');
             } else {
                 btn.classList.remove('active');
@@ -171,6 +332,20 @@ function populateTeamDropdown() {
     teamSelect.value = filterState.team;
 }
 
+function formInputValue(val) {
+    if (val === null || val === undefined) return '';
+    const s = String(val).trim();
+    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '';
+    return s;
+}
+
+function cleanPayloadField(val) {
+    if (val === null || val === undefined) return null;
+    const s = String(val).trim();
+    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return null;
+    return s;
+}
+
 function setupTable() {
     const tableContainer = document.getElementById('athlete-table');
     if (!tableContainer) return;
@@ -182,13 +357,15 @@ function setupTable() {
             { key: 'bib_number', label: 'Numara', width: 70 },
             { key: 'first_name', label: 'Ad', width: 130 },
             { key: 'last_name', label: 'Soyad', width: 130 },
-            { key: 'category_name', label: 'Kategori', width: 120, render: (row) => row.category_name || '-' },
             { key: 'license_number', label: 'Lisans No', width: 110 },
             { key: 'team', label: 'Takım', width: 130 },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90 },
-            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, render: (row) => row.athlete_start_time || '-' },
             { key: 'chip_number', label: 'Çip No', width: 90 },
             { key: 'chip_id', label: 'Çip ID', width: 100 },
+            { key: 'category_name', label: 'Kategori', width: 120, render: (row) => row.category_name || row.category || '-' },
+            { key: 'subcategory_name', label: 'Alt Kategori', width: 110, render: (row) => row.subcategory_name || row.subcategory || '-' },
+            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100 },
+            { key: 'print_start_time', label: 'Saat', width: 90 },
         ],
         getRows: () => currentAthletes,
         rowClass: (row) => (row.is_unknown || row.first_name === 'Unknown' || row.category_name === 'Unknown') ? 'row-unknown' : (row.has_activity ? 'row-touched' : ''),
@@ -237,6 +414,10 @@ function applyFiltersAndRender() {
         if (filterState.categoryId && String(a.category_id) !== String(filterState.categoryId)) {
             return false;
         }
+        // Subcategory filter
+        if (filterState.subcategoryId && String(a.subcategory_id) !== String(filterState.subcategoryId)) {
+            return false;
+        }
         // Team filter
         if (filterState.team && (a.team || '').trim().toLowerCase() !== filterState.team.toLowerCase()) {
             return false;
@@ -250,9 +431,10 @@ function applyFiltersAndRender() {
             const lic = (a.license_number || '').toLowerCase();
             const tm = (a.team || '').toLowerCase();
             const cat = (a.category_name || '').toLowerCase();
+            const sub = (a.subcategory_name || '').toLowerCase();
 
             const match = bib.includes(filterState.search) || fn.includes(filterState.search) || ln.includes(filterState.search) ||
-                          full.includes(filterState.search) || lic.includes(filterState.search) || tm.includes(filterState.search) || cat.includes(filterState.search);
+                          full.includes(filterState.search) || lic.includes(filterState.search) || tm.includes(filterState.search) || cat.includes(filterState.search) || sub.includes(filterState.search);
             if (!match) return false;
         }
         return true;
@@ -302,7 +484,21 @@ function getExportDataForAthletes() {
 
     const catSelect = document.getElementById('filter-category');
     const teamSelect = document.getElementById('filter-team');
-    const catText = (catSelect && catSelect.selectedIndex > 0) ? catSelect.options[catSelect.selectedIndex].text : 'Tüm Kategoriler';
+    let catText = 'Tüm Kategoriler';
+    const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
+    if (filterState.categoryId) {
+        const cat = categories.find(c => String(c.id) === String(filterState.categoryId));
+        if (cat) {
+            if (filterState.subcategoryId) {
+                const sub = (cat.subcategories || []).find(s => String(s.id) === String(filterState.subcategoryId));
+                catText = sub ? `${cat.name} - ${sub.name}` : cat.name;
+            } else {
+                catText = hasSubcats ? `${cat.name} (Tüm Sporcular)` : cat.name;
+            }
+        }
+    } else if (catSelect && catSelect.selectedIndex >= 0 && catSelect.options[catSelect.selectedIndex]) {
+        catText = catSelect.options[catSelect.selectedIndex].text.replace(/^[▼↳\s]+/, '').trim();
+    }
     const teamText = (teamSelect && teamSelect.value) ? `Takım: ${teamSelect.value}` : '';
     const subtitle = teamText ? `${catText} (${teamText})` : catText;
 
@@ -332,7 +528,14 @@ async function triggerAthletesExport(format) {
     let selectedCatName = '';
     if (filterState.categoryId && categories && categories.length > 0) {
         const c = categories.find(cat => String(cat.id) === String(filterState.categoryId));
-        if (c) selectedCatName = c.name;
+        if (c) {
+            if (filterState.subcategoryId) {
+                const sub = (c.subcategories || []).find(s => String(s.id) === String(filterState.subcategoryId));
+                selectedCatName = sub ? `${c.name}_${sub.name}` : c.name;
+            } else {
+                selectedCatName = c.name;
+            }
+        }
     }
 
     const filename = (typeof generateReportFilename === 'function')
@@ -341,6 +544,7 @@ async function triggerAthletesExport(format) {
 
     const params = new URLSearchParams();
     if (filterState.categoryId) params.append('category_id', filterState.categoryId);
+    if (filterState.subcategoryId) params.append('subcategory_id', filterState.subcategoryId);
     if (selectedCatName) params.append('category_name', selectedCatName);
     if (filterState.team) params.append('team', filterState.team);
     if (filterState.search) params.append('search', filterState.search);
@@ -393,6 +597,7 @@ async function triggerAthletesExport(format) {
 function updateExportLinks() {
     const params = new URLSearchParams();
     if (filterState.categoryId) params.append('category_id', filterState.categoryId);
+    if (filterState.subcategoryId) params.append('subcategory_id', filterState.subcategoryId);
     if (filterState.team) params.append('team', filterState.team);
     if (filterState.search) params.append('search', filterState.search);
     const tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
@@ -446,7 +651,23 @@ function setupFilterEventListeners() {
     const filterCategorySelect = document.getElementById('filter-category');
     if (filterCategorySelect) {
         filterCategorySelect.addEventListener('change', (e) => {
-            filterState.categoryId = e.target.value;
+            const selVal = e.target.value;
+            if (selVal.startsWith('sub_')) {
+                const parts = selVal.split('_');
+                filterState.categoryId = parts[1];
+                filterState.subcategoryId = parts[2];
+            } else if (selVal.startsWith('cat_')) {
+                const parts = selVal.split('_');
+                filterState.categoryId = parts[1];
+                filterState.subcategoryId = null;
+            } else if (selVal) {
+                filterState.categoryId = selVal;
+                filterState.subcategoryId = null;
+            } else {
+                filterState.categoryId = '';
+                filterState.subcategoryId = null;
+            }
+            renderCategoryTabsNav();
             syncFilterUIDisplay();
             applyFiltersAndRender();
         });
@@ -470,6 +691,22 @@ function setupFilterEventListeners() {
 
             const catId = tabBtn.dataset.categoryId || '';
             filterState.categoryId = catId;
+            filterState.subcategoryId = null;
+            renderCategoryTabsNav();
+            syncFilterUIDisplay();
+            applyFiltersAndRender();
+        });
+    }
+
+    const subtabsWrapper = document.getElementById('athletesSubcategoryTabsWrapper');
+    if (subtabsWrapper) {
+        subtabsWrapper.addEventListener('click', (e) => {
+            const tabBtn = e.target.closest('.category-tab');
+            if (!tabBtn) return;
+            e.preventDefault();
+
+            const subId = tabBtn.dataset.subcatId;
+            filterState.subcategoryId = (subId === '__all__' || !subId) ? null : subId;
             syncFilterUIDisplay();
             applyFiltersAndRender();
         });
@@ -504,16 +741,18 @@ function closeAthleteModal() {
 
 function startEdit(athlete) {
     editingId = athlete.id;
-    document.getElementById('bib_number').value = athlete.bib_number;
-    document.getElementById('first_name').value = athlete.first_name;
-    document.getElementById('last_name').value = athlete.last_name;
-    document.getElementById('license_number').value = athlete.license_number || '';
-    document.getElementById('team').value = athlete.team || '';
-    document.getElementById('birth_year').value = athlete.birth_year || '';
-    document.getElementById('athlete_start_time').value = athlete.athlete_start_time || '';
-    document.getElementById('chip_number').value = athlete.chip_number || '';
-    document.getElementById('chip_id').value = athlete.chip_id || '';
+    document.getElementById('bib_number').value = formInputValue(athlete.bib_number);
+    document.getElementById('first_name').value = formInputValue(athlete.first_name);
+    document.getElementById('last_name').value = formInputValue(athlete.last_name);
+    document.getElementById('license_number').value = formInputValue(athlete.license_number);
+    document.getElementById('team').value = formInputValue(athlete.team);
+    document.getElementById('birth_year').value = formInputValue(athlete.birth_year);
+    document.getElementById('athlete_start_time').value = formInputValue(athlete.athlete_start_time);
+    document.getElementById('print_start_time').value = formInputValue(athlete.print_start_time || athlete.saat);
+    document.getElementById('chip_number').value = formInputValue(athlete.chip_number);
+    document.getElementById('chip_id').value = formInputValue(athlete.chip_id);
     document.getElementById('category_id').value = athlete.category_id || '';
+    updateSubcategoryDropdown(athlete.category_id, athlete.subcategory_id);
     document.getElementById('submit-btn').textContent = 'Değişiklikleri Kaydet';
     openAthleteModal(`Sporcu Düzenle: #${athlete.bib_number}`);
 }
@@ -521,6 +760,7 @@ function startEdit(athlete) {
 function resetForm() {
     editingId = null;
     document.getElementById('kayit-form').reset();
+    updateSubcategoryDropdown(document.getElementById('category_id')?.value);
     document.getElementById('submit-btn').textContent = 'Kaydet';
 }
 
@@ -539,15 +779,17 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
 
     const payload = {
         bib_number: document.getElementById('bib_number')?.value,
-        first_name: document.getElementById('first_name')?.value.trim(),
-        last_name: document.getElementById('last_name')?.value.trim(),
-        license_number: document.getElementById('license_number')?.value.trim() || null,
-        team: document.getElementById('team')?.value.trim() || null,
-        birth_year: document.getElementById('birth_year')?.value || null,
-        athlete_start_time: document.getElementById('athlete_start_time')?.value.trim() || null,
-        chip_number: document.getElementById('chip_number')?.value.trim() || null,
-        chip_id: document.getElementById('chip_id')?.value.trim() || null,
+        first_name: cleanPayloadField(document.getElementById('first_name')?.value),
+        last_name: cleanPayloadField(document.getElementById('last_name')?.value),
+        license_number: cleanPayloadField(document.getElementById('license_number')?.value),
+        team: cleanPayloadField(document.getElementById('team')?.value),
+        birth_year: cleanPayloadField(document.getElementById('birth_year')?.value),
+        athlete_start_time: cleanPayloadField(document.getElementById('athlete_start_time')?.value),
+        print_start_time: cleanPayloadField(document.getElementById('print_start_time')?.value),
+        chip_number: cleanPayloadField(document.getElementById('chip_number')?.value),
+        chip_id: cleanPayloadField(document.getElementById('chip_id')?.value),
         category_id: document.getElementById('category_id')?.value || null,
+        subcategory_id: document.getElementById('subcategory_id')?.value || null,
     };
 
     try {
@@ -592,7 +834,7 @@ if (fileTriggerBtn && fileInput) {
     });
 }
 
-function openMissingCategoriesModal(missingCategories, file) {
+function openMissingCategoriesModal(missingCategories = [], missingSubcategories = [], file = null) {
     pendingImportFile = file;
     const overlay = document.getElementById('missingCategoriesModalOverlay');
     const listContainer = document.getElementById('missingCategoriesListContainer');
@@ -606,14 +848,31 @@ function openMissingCategoriesModal(missingCategories, file) {
     }
 
     let itemsHtml = '';
-    missingCategories.forEach(catName => {
-        itemsHtml += `
-            <div class="missing-category-item">
-                <span class="missing-cat-bullet"></span>
-                <span class="missing-cat-name">${escapeHtml(catName)}</span>
-            </div>
-        `;
-    });
+    if (Array.isArray(missingCategories) && missingCategories.length > 0) {
+        itemsHtml += '<div style="font-weight:600; margin-bottom:6px; color:var(--text);">Yeni Kategoriler:</div>';
+        missingCategories.forEach(catName => {
+            itemsHtml += `
+                <div class="missing-category-item" style="margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                    <span class="missing-cat-bullet" style="width:8px; height:8px; border-radius:50%; background-color:var(--primary, #3b82f6); display:inline-block;"></span>
+                    <span class="missing-cat-name" style="font-weight:500;">${escapeHtml(catName)}</span>
+                </div>
+            `;
+        });
+    }
+
+    if (Array.isArray(missingSubcategories) && missingSubcategories.length > 0) {
+        itemsHtml += '<div style="font-weight:600; margin-top:10px; margin-bottom:6px; color:var(--text);">Yeni Alt Kategoriler:</div>';
+        missingSubcategories.forEach(subItem => {
+            const subName = typeof subItem === 'string' ? subItem : (subItem.subcategory || subItem.name || '');
+            const parentCatName = typeof subItem === 'object' ? (subItem.category || subItem.category_name || '') : '';
+            itemsHtml += `
+                <div class="missing-category-item" style="margin-bottom:6px; display:flex; align-items:center; gap:6px;">
+                    <span class="missing-cat-bullet" style="width:8px; height:8px; border-radius:50%; background-color:#8b5cf6; display:inline-block;"></span>
+                    <span class="missing-cat-name" style="font-weight:500;">${escapeHtml(subName)}${parentCatName ? ` <span style="color:var(--text-muted); font-size:0.85em;">(Ana Kategori: ${escapeHtml(parentCatName)})</span>` : ''}</span>
+                </div>
+            `;
+        });
+    }
 
     listContainer.innerHTML = itemsHtml;
     overlay.classList.add('active');
@@ -703,6 +962,9 @@ document.getElementById('btnCreateMissingCategories')?.addEventListener('click',
             if (data.createdCategories && data.createdCategories.length > 0) {
                 summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
             }
+            if (data.createdSubcategories && data.createdSubcategories.length > 0) {
+                summaryText += ` ${data.createdSubcategories.length} yeni alt kategori oluşturuldu.`;
+            }
             if (data.errors && data.errors.length > 0) {
                 summaryText += ` (${data.errors.length} uyarı: ${data.errors.join('; ')})`;
             }
@@ -755,9 +1017,12 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'İçe aktarma başarısız oldu');
 
-        if (data.requiresCategoryCreation && Array.isArray(data.missingCategories) && data.missingCategories.length > 0) {
+        const hasMissingCats = Array.isArray(data.missingCategories) && data.missingCategories.length > 0;
+        const hasMissingSubs = Array.isArray(data.missingSubcategories) && data.missingSubcategories.length > 0;
+
+        if (data.requiresCategoryCreation && (hasMissingCats || hasMissingSubs)) {
             if (messageEl) messageEl.style.display = 'none';
-            openMissingCategoriesModal(data.missingCategories, file);
+            openMissingCategoriesModal(data.missingCategories || [], data.missingSubcategories || [], file);
         } else {
             if (messageEl) {
                 messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
@@ -770,6 +1035,9 @@ document.getElementById('btn-import')?.addEventListener('click', async () => {
                 }
                 if (data.createdCategories && data.createdCategories.length > 0) {
                     summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
+                }
+                if (data.createdSubcategories && data.createdSubcategories.length > 0) {
+                    summaryText += ` ${data.createdSubcategories.length} yeni alt kategori oluşturuldu.`;
                 }
                 if (data.errors && data.errors.length > 0) {
                     summaryText += ` (${data.errors.length} uyarı: ${data.errors.join('; ')})`;

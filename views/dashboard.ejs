@@ -22,10 +22,17 @@
         </div>
     </div>
 
-    <!-- Horizontal Category Tabs Bar -->
+    <!-- Horizontal Category Tabs Bar (Row 1) -->
     <div class="category-tabs-bar" id="categoryTabsBar" style="display: none;">
         <div class="category-tabs-wrapper" id="categoryTabsNav">
             <!-- Dynamic Category Tabs -->
+        </div>
+    </div>
+
+    <!-- Horizontal Subcategory Tabs Bar (Row 2 when subcategories enabled) -->
+    <div class="category-tabs-bar subcategory-tabs-bar" id="subcategoryTabsBar" style="display: none; padding-top: 4px; padding-bottom: 6px; border-top: 1px dashed var(--border, #e2e8f0); background: var(--bg-surface-2, rgba(241, 245, 249, 0.6));">
+        <div class="category-tabs-wrapper" id="subcategoryTabsNav">
+            <!-- Dynamic Subcategory Tabs: [Tüm Sporcular] [Subcat 1] [Subcat 2] -->
         </div>
     </div>
 
@@ -88,12 +95,14 @@
 <div id="athleteContextMenu" class="context-menu" style="display:none;">
     <div class="context-menu-item" id="ctxAddLap"><span class="icon">➕</span> Tur Ekle</div>
     <div class="context-menu-item" id="ctxRemoveLap"><span class="icon">➖</span> Tur Sil</div>
+    <div class="context-menu-item" id="ctxClearAllLaps"><span class="icon">🗑️</span> Tümünü Sil</div>
     <div class="context-menu-divider"></div>
     <div class="context-menu-item" id="ctxSetDnf"><span class="icon">🚫</span> DNF İşaretle</div>
     <div class="context-menu-item" id="ctxSetDns"><span class="icon">⚠️</span> DNS İşaretle</div>
     <div class="context-menu-item" id="ctxSetDq"><span class="icon">⛔</span> DQ İşaretle</div>
     <div class="context-menu-item" id="ctxSetOtl"><span class="icon">⏱️</span> OTL İşaretle</div>
-    <div class="context-menu-item" id="ctxResetStatus"><span class="icon">🔄</span> Durumu Kaldır</div>
+    <div class="context-menu-item" id="ctxResetStatus"><span class="icon">🔄</span> Durumu Sil</div>
+    <div class="context-menu-item" id="ctxClearAllStatuses"><span class="icon">🧹</span> Tüm Durumları Sil</div>
     <div class="context-menu-divider"></div>
     <div class="context-menu-item" id="ctxSwapIdentity"><span class="icon">🔀</span> Sporcu Kimliğini Değiştir</div>
 </div>

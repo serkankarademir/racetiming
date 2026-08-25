@@ -46,6 +46,11 @@
         <div id="athletesCategoryTabsWrapper" class="category-tabs-wrapper"></div>
     </div>
 
+    <!-- Horizontal Subcategory Tabs Bar (Row 2 when subcategories enabled) -->
+    <div id="athletesSubcategoryTabsBar" class="category-tabs-bar subcategory-tabs-bar" style="display: none; padding-top: 4px; padding-bottom: 6px; border-top: 1px dashed var(--border, #e2e8f0); background: var(--bg-surface-2, rgba(241, 245, 249, 0.6));">
+        <div id="athletesSubcategoryTabsWrapper" class="category-tabs-wrapper"></div>
+    </div>
+
     <div class="results-table-scroll-container">
         <div id="athlete-table"></div>
     </div>
@@ -68,6 +73,10 @@
                     <div class="form-group">
                         <label>Kategori</label>
                         <select id="category_id" class="form-control"><option value="">Kategori Seçiniz</option></select>
+                    </div>
+                    <div class="form-group" id="subcat_form_group">
+                        <label>Alt Kategori</label>
+                        <select id="subcategory_id" class="form-control"><option value="">Alt Kategori Yok</option></select>
                     </div>
                     <div class="form-group">
                         <label>Ad *</label>
@@ -92,6 +101,10 @@
                     <div class="form-group">
                         <label>Sporcu Başlangıç Saati (Zamana Karşı)</label>
                         <input type="text" id="athlete_start_time" placeholder="00:00:00 veya 00:00:00.000" class="form-control">
+                    </div>
+                    <div class="form-group">
+                        <label>Saat (Start Listesi Saati)</label>
+                        <input type="text" id="print_start_time" placeholder="ör. 10:00:00" class="form-control">
                     </div>
                     <div class="form-group">
                         <label>Çip Numarası</label>

@@ -354,6 +354,7 @@ function openRaceConfigModal(isEdit = false) {
     const isLapSelect = document.getElementById('modal_is_lap_race');
     const ttGroup = document.getElementById('modal_time_trial_group');
     const ttSelect = document.getElementById('modal_is_time_trial');
+    const subcatCheckbox = document.getElementById('modal_has_subcategories');
 
     if (isEdit && activeProject) {
         if (titleEl) titleEl.textContent = 'Yarış Bilgilerini Düzenle';
@@ -366,6 +367,7 @@ function openRaceConfigModal(isEdit = false) {
         if (isLapSelect) isLapSelect.value = isLap ? 'true' : 'false';
         if (ttSelect) ttSelect.value = activeProject.is_time_trial ? 'true' : 'false';
         if (ttGroup) ttGroup.style.display = isLap ? 'none' : 'block';
+        if (subcatCheckbox) subcatCheckbox.checked = Boolean(activeProject.has_subcategories);
 
         document.getElementById('modal_race_date').value = activeProject.race_date || '';
         document.getElementById('modal_start_time').value = activeProject.start_time || '';
@@ -391,6 +393,7 @@ function openRaceConfigModal(isEdit = false) {
         if (isLapSelect) isLapSelect.value = 'true';
         if (ttSelect) ttSelect.value = 'false';
         if (ttGroup) ttGroup.style.display = 'none';
+        if (subcatCheckbox) subcatCheckbox.checked = false;
 
         const now = new Date();
         const year = now.getFullYear();
@@ -470,12 +473,14 @@ document.getElementById('race-config-form')?.addEventListener('submit', async (e
 
     const isLap = document.getElementById('modal_is_lap_race')?.value === 'true';
     const isTT = !isLap && document.getElementById('modal_is_time_trial')?.value === 'true';
+    const hasSubcats = document.getElementById('modal_has_subcategories')?.checked || false;
 
     const payload = {
         name: nameVal,
         race_type: document.getElementById('modal_race_type')?.value.trim() || '',
         is_lap_race: isLap,
         is_time_trial: isTT,
+        has_subcategories: hasSubcats,
         race_date: document.getElementById('modal_race_date')?.value || '',
         start_time: document.getElementById('modal_start_time')?.value || '',
         organizer: document.getElementById('modal_organizer')?.value.trim() || '',
@@ -545,6 +550,7 @@ function fillRaceForm(project) {
         formatStr = project.is_time_trial ? 'Zamana Karşı (Tek Geçiş)' : 'Toplu Çıkış (Tek Geçiş)';
     }
     setDisplay('display_race_format', formatStr);
+    setDisplay('display_has_subcategories', project.has_subcategories ? 'Var' : 'Yok');
 
     setDisplay('display_organizer', project.organizer || '-');
     setDisplay('display_city', project.city || '-');
@@ -860,6 +866,61 @@ function resetCategoryForm() {
     updateCategoryFieldsVisibility(isLap);
 }
 
+function updateCategoryModalTypeUI() {
+    const hasSubcats = Boolean(activeProject && activeProject.has_subcategories);
+    const allowSubcats = hasSubcats || (categories && categories.length > 0);
+    const typeGroup = document.getElementById('cat_type_selection_group');
+    const parentGroup = document.getElementById('cat_parent_selection_group');
+    const startSection = document.getElementById('cat_start_section');
+    const distSection = document.getElementById('cat_distance_section');
+    const colorSection = document.getElementById('cat_color_notes_section');
+    const nameLabel = document.getElementById('cat_name_label');
+    const submitBtn = document.getElementById('cat-submit-btn');
+
+    if (!allowSubcats) {
+        if (typeGroup) typeGroup.style.display = 'none';
+        if (parentGroup) parentGroup.style.display = 'none';
+        if (startSection) startSection.style.display = 'block';
+        if (distSection) distSection.style.display = 'block';
+        if (colorSection) colorSection.style.display = 'block';
+        if (nameLabel) nameLabel.textContent = 'Kategori Adı *';
+        return;
+    }
+
+    if (typeGroup) typeGroup.style.display = 'block';
+
+    const isSub = document.getElementById('modal_cat_type_sub')?.checked;
+    if (isSub) {
+        if (parentGroup) parentGroup.style.display = 'block';
+        if (startSection) startSection.style.display = 'none';
+        if (distSection) distSection.style.display = 'none';
+        if (colorSection) colorSection.style.display = 'none';
+        if (nameLabel) nameLabel.textContent = 'Alt Kategori Adı *';
+        if (submitBtn) submitBtn.textContent = 'Alt Kategoriyi Kaydet';
+
+        // Populate parent dropdown
+        const parentSelect = document.getElementById('cat_parent_id');
+        if (parentSelect && categories && categories.length > 0) {
+            parentSelect.innerHTML = categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+        }
+    } else {
+        if (parentGroup) parentGroup.style.display = 'none';
+        if (startSection) startSection.style.display = 'block';
+        if (distSection) distSection.style.display = 'block';
+        if (colorSection) colorSection.style.display = 'block';
+        if (nameLabel) nameLabel.textContent = allowSubcats ? 'Ana Kategori Adı *' : 'Kategori Adı *';
+        if (submitBtn) submitBtn.textContent = 'Ana Kategoriyi Kaydet';
+    }
+}
+
+// Add radio change listener for category type in modal
+document.querySelectorAll('input[name="modal_cat_type"]').forEach(r => {
+    r.addEventListener('change', () => {
+        clearCategoryErrors();
+        updateCategoryModalTypeUI();
+    });
+});
+
 let isCategoryModalOpen = false;
 
 function openCategoryModal(isEdit = false, catData = null) {
@@ -876,22 +937,30 @@ function openCategoryModal(isEdit = false, catData = null) {
     const titleEl = document.getElementById('categoryModalTitle');
     const submitBtn = document.getElementById('cat-submit-btn');
     const msgEl = document.getElementById('category-form-mesaj');
+    const hasSubcats = Boolean(activeProject && activeProject.has_subcategories);
+    const allowSubcats = hasSubcats || (categories && categories.length > 0);
+    const typeGroup = document.getElementById('cat_type_selection_group');
 
     if (msgEl) msgEl.textContent = '';
 
     const isLap = getIsLapRace();
 
     if (isEdit && catData) {
-        if (titleEl) titleEl.textContent = 'Kategori Düzenle';
+        if (titleEl) titleEl.textContent = hasSubcats ? 'Ana Kategori Düzenle' : 'Kategori Düzenle';
         if (submitBtn) submitBtn.textContent = 'Değişiklikleri Kaydet';
+        if (typeGroup) typeGroup.style.display = 'none';
         fillCategoryForm(catData);
     } else {
-        if (titleEl) titleEl.textContent = 'Kategori Ekle';
-        if (submitBtn) submitBtn.textContent = 'Kategori Ekle';
+        if (titleEl) titleEl.textContent = allowSubcats ? 'Kategori / Alt Kategori Ekle' : 'Kategori Ekle';
+        if (submitBtn) submitBtn.textContent = 'Kaydet';
+        if (typeGroup) typeGroup.style.display = allowSubcats ? 'block' : 'none';
+        const mainRadio = document.getElementById('modal_cat_type_main');
+        if (mainRadio) mainRadio.checked = true;
         resetCategoryForm();
     }
 
     updateCategoryFieldsVisibility(isLap);
+    updateCategoryModalTypeUI();
 
     modal.style.display = 'flex';
     requestAnimationFrame(() => {
@@ -937,12 +1006,49 @@ document.getElementById('cat-cancel-modal')?.addEventListener('click', closeCate
 document.getElementById('category-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    if (!validateCategoryForm()) {
+    const isSub = Boolean(activeProject && activeProject.has_subcategories) && document.getElementById('modal_cat_type_sub')?.checked;
+    const messageEl = document.getElementById('category-form-mesaj');
+    if (messageEl) messageEl.textContent = '';
+
+    if (isSub) {
+        // Save as Subcategory under parent
+        const parentId = document.getElementById('cat_parent_id')?.value;
+        const nameVal = document.getElementById('cat_name')?.value.trim();
+        if (!parentId) {
+            showCategoryFieldError('cat_parent_id', 'Lütfen bir ana kategori seçin.');
+            return;
+        }
+        if (!nameVal) {
+            showCategoryFieldError('cat_name', 'Alt kategori adı zorunludur.');
+            return;
+        }
+
+        try {
+            await api(`/api/categories/${parentId}/subcategories`, {
+                method: 'POST',
+                body: JSON.stringify({ name: nameVal })
+            });
+
+            if (messageEl) {
+                messageEl.style.color = '#16a34a';
+                messageEl.textContent = 'Alt kategori kaydedildi.';
+            }
+            setTimeout(() => { closeCategoryModal(); }, 150);
+            await loadCategories();
+            await loadSummary();
+            if (window.ApplicationState) await window.ApplicationState.refresh();
+        } catch (err) {
+            if (messageEl) {
+                messageEl.style.color = '#dc2626';
+                messageEl.textContent = err.message;
+            }
+        }
         return;
     }
 
-    const messageEl = document.getElementById('category-form-mesaj');
-    if (messageEl) messageEl.textContent = '';
+    if (!validateCategoryForm()) {
+        return;
+    }
 
     const isLap = getIsLapRace();
     const editId = document.getElementById('cat_edit_id')?.value;
@@ -995,6 +1101,134 @@ document.getElementById('category-form')?.addEventListener('submit', async (e) =
     }
 });
 
+function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+let isSubcategoryModalOpen = false;
+
+function openSubcategoryModal(categoryId, isEdit = false, subcatData = null) {
+    if (!categories || categories.length === 0) {
+        dialogs.alert('Alt kategori ekleyebilmek için önce en az bir ana kategori eklemelisiniz.');
+        return;
+    }
+
+    const defaultParent = categories.find(c => String(c.id) === String(categoryId)) || categories[0];
+    const modal = document.getElementById('subcategoryModalOverlay');
+    if (!modal) return;
+
+    isSubcategoryModalOpen = true;
+
+    // Populate parent dropdown
+    const parentSelect = document.getElementById('subcat_parent_id');
+    if (parentSelect) {
+        parentSelect.innerHTML = categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+        parentSelect.value = defaultParent.id;
+    }
+
+    const origParentInput = document.getElementById('subcat_original_parent_id');
+    if (origParentInput) origParentInput.value = defaultParent.id;
+
+    document.getElementById('subcategoryModalSubtitle').textContent = `Ana Kategori: ${defaultParent.name}`;
+
+    const titleEl = document.getElementById('subcategoryModalTitle');
+    const nameInput = document.getElementById('subcat_name');
+    const editIdInput = document.getElementById('subcat_edit_id');
+    const msgEl = document.getElementById('subcategory-form-mesaj');
+    const errEl = document.getElementById('err_subcat_name');
+
+    if (msgEl) msgEl.textContent = '';
+    if (errEl) errEl.textContent = '';
+    nameInput?.classList.remove('has-error');
+
+    if (isEdit && subcatData) {
+        if (titleEl) titleEl.textContent = 'Alt Kategori Düzenle';
+        if (editIdInput) editIdInput.value = subcatData.id;
+        if (nameInput) nameInput.value = subcatData.name || '';
+    } else {
+        if (titleEl) titleEl.textContent = 'Alt Kategori Ekle';
+        if (editIdInput) editIdInput.value = '';
+        if (nameInput) nameInput.value = '';
+    }
+
+    modal.style.display = 'flex';
+    requestAnimationFrame(() => {
+        modal.classList.add('active');
+    });
+
+    setTimeout(() => {
+        nameInput?.focus();
+    }, 80);
+}
+
+function closeSubcategoryModal() {
+    isSubcategoryModalOpen = false;
+    const modal = document.getElementById('subcategoryModalOverlay');
+    if (modal) {
+        modal.classList.remove('active');
+        modal.style.display = 'none';
+    }
+}
+
+document.getElementById('btnCloseSubcategoryModal')?.addEventListener('click', closeSubcategoryModal);
+document.getElementById('subcat-cancel-modal')?.addEventListener('click', closeSubcategoryModal);
+
+document.getElementById('subcategory-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const parentId = document.getElementById('subcat_parent_id')?.value;
+    const origParentId = document.getElementById('subcat_original_parent_id')?.value || parentId;
+    const editId = document.getElementById('subcat_edit_id')?.value;
+    const nameInput = document.getElementById('subcat_name');
+    const nameVal = nameInput?.value.trim();
+    const errEl = document.getElementById('err_subcat_name');
+    const errParentEl = document.getElementById('err_subcat_parent_id');
+    const msgEl = document.getElementById('subcategory-form-mesaj');
+
+    if (errEl) errEl.textContent = '';
+    if (errParentEl) errParentEl.textContent = '';
+    if (msgEl) msgEl.textContent = '';
+
+    if (!parentId) {
+        if (errParentEl) errParentEl.textContent = 'Ana kategori seçimi zorunludur.';
+        return;
+    }
+
+    if (!nameVal) {
+        if (errEl) errEl.textContent = 'Alt kategori adı zorunludur.';
+        nameInput?.classList.add('has-error');
+        return;
+    }
+
+    try {
+        if (editId) {
+            await api(`/api/categories/${origParentId}/subcategories/${editId}`, {
+                method: 'PUT',
+                body: JSON.stringify({ name: nameVal, new_parent_id: parentId })
+            });
+        } else {
+            await api(`/api/categories/${parentId}/subcategories`, {
+                method: 'POST',
+                body: JSON.stringify({ name: nameVal })
+            });
+        }
+
+        closeSubcategoryModal();
+        await loadCategories();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+    } catch (err) {
+        if (msgEl) {
+            msgEl.style.color = '#dc2626';
+            msgEl.textContent = err.message;
+        }
+    }
+});
+
 function renderCategories() {
     const body = document.getElementById('categoryBody');
     if (!body) return;
@@ -1006,25 +1240,77 @@ function renderCategories() {
     }
 
     const isLap = activeProject ? (activeProject.is_lap_race !== false) : true;
+    const hasSubcategories = Boolean(activeProject && activeProject.has_subcategories) || categories.some(c => Array.isArray(c.subcategories) && c.subcategories.length > 0);
 
     categories.forEach(cat => {
         const numLapsDisplay = isLap ? (cat.number_of_laps || cat.laps || 1) : '-';
         const distDisplay = cat.total_distance_km ? `${parseFloat(cat.total_distance_km).toFixed(2)} km` : '-';
+        const subList = Array.isArray(cat.subcategories) ? cat.subcategories : [];
 
+        // Main Category Row
         const row = document.createElement('tr');
+        row.className = hasSubcategories ? 'category-main-row' : '';
+        row.style.background = hasSubcategories ? 'var(--bg-surface, #ffffff)' : '';
         row.innerHTML = `
-            <td><strong>${cat.name}</strong></td>
-            <td>${numLapsDisplay}</td>
-            <td>${distDisplay}</td>
+            <td>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <span style="display:inline-block; width:12px; height:12px; background:${cat.color}; border-radius:3px; flex-shrink:0;"></span>
+                    <strong style="font-size:0.95rem; color:var(--text-primary);">${escapeHtml(cat.name)}</strong>
+                    ${hasSubcategories ? `<span style="font-size:0.72rem; background:var(--accent-soft, rgba(79,70,229,0.1)); color:var(--accent, #4f46e5); padding:1px 6px; border-radius:4px; font-weight:600;">Ana Kategori</span>` : ''}
+                </div>
+            </td>
+            <td><strong>${numLapsDisplay}</strong></td>
+            <td><strong>${distDisplay}</strong></td>
             <td>${cat.start_time || '-'}</td>
             <td>${cat.start_interval || 0}</td>
             <td><span style="display:inline-block;width:14px;height:14px;background:${cat.color};border-radius:3px;"></span></td>
             <td style="white-space:nowrap; text-align:right;">
+                ${hasSubcategories ? `<button class="btn btn-sm btn-outline btn-add-subcat" data-cat-id="${cat.id}" title="Bu kategoriye alt kategori ekle" style="margin-right:4px;">+ Alt Kategori</button>` : ''}
                 <button class="btn btn-sm btn-secondary btn-edit-category" data-id="${cat.id}">Düzenle</button>
                 <button class="btn btn-sm btn-danger btn-delete-category" data-id="${cat.id}">Sil</button>
             </td>
         `;
         body.appendChild(row);
+
+        // Subcategory Child Rows (when subcategories enabled)
+        if (hasSubcategories) {
+            if (subList.length === 0) {
+                const emptySubRow = document.createElement('tr');
+                emptySubRow.className = 'subcategory-empty-row';
+                emptySubRow.style.background = 'var(--bg-surface-2, rgba(248,250,252,0.6))';
+                emptySubRow.innerHTML = `
+                    <td colspan="7" style="padding: 6px 12px 6px 36px; font-size:0.8rem; color:var(--text-muted); font-style:italic;">
+                        ↳ Henüz alt kategori eklenmedi. <button type="button" class="btn-link btn-add-subcat" data-cat-id="${cat.id}" style="font-size:0.8rem; color:var(--accent); background:none; border:none; padding:0; cursor:pointer; text-decoration:underline;">+ Alt Kategori Ekle</button>
+                    </td>
+                `;
+                body.appendChild(emptySubRow);
+            } else {
+                subList.forEach((sub, subIdx) => {
+                    const subRow = document.createElement('tr');
+                    subRow.className = 'subcategory-child-row';
+                    subRow.style.background = 'var(--bg-surface-2, rgba(248,250,252,0.6))';
+                    subRow.innerHTML = `
+                        <td style="padding-left: 32px;">
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <span style="color:var(--text-muted); font-family:monospace; font-size:1.1rem; line-height:1;">↳</span>
+                                <span style="font-weight:600; color:var(--text); font-size:0.88rem;">${escapeHtml(sub.name)}</span>
+                                <span style="font-size:0.7rem; color:var(--text-muted); background:var(--border-subtle, #e2e8f0); padding:1px 5px; border-radius:3px;">Alt Kategori</span>
+                            </div>
+                        </td>
+                        <td style="color:var(--text-muted); font-size:0.82rem;">${numLapsDisplay} <span style="font-size:0.7rem;">(devralındı)</span></td>
+                        <td style="color:var(--text-muted); font-size:0.82rem;">${distDisplay} <span style="font-size:0.7rem;">(devralındı)</span></td>
+                        <td style="color:var(--text-muted); font-size:0.82rem;">${cat.start_time || '-'}</td>
+                        <td style="color:var(--text-muted); font-size:0.82rem;">${cat.start_interval || 0}</td>
+                        <td><span style="display:inline-block;width:10px;height:10px;background:${cat.color};border-radius:2px;opacity:0.6;"></span></td>
+                        <td style="white-space:nowrap; text-align:right;">
+                            <button class="btn btn-sm btn-secondary btn-subcat-edit" data-cat-id="${cat.id}" data-sub-id="${sub.id}" data-sub-name="${escapeHtml(sub.name)}">Düzenle</button>
+                            <button class="btn btn-sm btn-danger btn-subcat-del" data-cat-id="${cat.id}" data-sub-id="${sub.id}" data-sub-name="${escapeHtml(sub.name)}">Sil</button>
+                        </td>
+                    `;
+                    body.appendChild(subRow);
+                });
+            }
+        }
     });
 
     body.querySelectorAll('.btn-delete-category').forEach(btn => {
@@ -1042,6 +1328,35 @@ function renderCategories() {
         btn.addEventListener('click', () => {
             const cat = categories.find(c => String(c.id) === btn.dataset.id);
             openCategoryModal(true, cat);
+        });
+    });
+
+    body.querySelectorAll('.btn-add-subcat').forEach(btn => {
+        btn.addEventListener('click', () => {
+            openSubcategoryModal(btn.dataset.catId, false);
+        });
+    });
+
+    body.querySelectorAll('.btn-subcat-edit').forEach(btn => {
+        btn.addEventListener('click', () => {
+            openSubcategoryModal(btn.dataset.catId, true, {
+                id: btn.dataset.subId,
+                name: btn.dataset.subName
+            });
+        });
+    });
+
+    body.querySelectorAll('.btn-subcat-del').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const subName = btn.dataset.subName || 'Alt Kategori';
+            if (!await dialogs.confirm(`"${subName}" alt kategorisi silinsin mi?`)) return;
+            try {
+                await api(`/api/categories/${btn.dataset.catId}/subcategories/${btn.dataset.subId}`, { method: 'DELETE' });
+                await loadCategories();
+                if (window.ApplicationState) await window.ApplicationState.refresh();
+            } catch (e) {
+                await dialogs.alert(e.message);
+            }
         });
     });
 }

@@ -36,12 +36,42 @@
             <div class="modal-body">
                 <input type="hidden" id="cat_edit_id">
 
-                <!-- SECTION 1: KATEGORİ -->
-                <div class="cat-section">
-                    <div class="cat-section-header">KATEGORİ</div>
+                <!-- SECTION 0: KATEGORİ TÜRÜ (Only when subcategories enabled) -->
+                <div class="cat-section" id="cat_type_selection_group" style="display:none; margin-bottom: 14px;">
+                    <div class="cat-section-header">KATEGORİ TÜRÜ</div>
+                    <div style="display: flex; gap: 20px; padding: 6px 0;">
+                        <label class="radio-label" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600;">
+                            <input type="radio" name="modal_cat_type" id="modal_cat_type_main" value="main" checked>
+                            <span>Ana Kategori</span>
+                        </label>
+                        <label class="radio-label" style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600;">
+                            <input type="radio" name="modal_cat_type" id="modal_cat_type_sub" value="sub">
+                            <span>Alt Kategori</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- SECTION 0.5: PARENT MAIN CATEGORY (When Alt Kategori selected) -->
+                <div class="cat-section" id="cat_parent_selection_group" style="display:none; margin-bottom: 14px;">
+                    <div class="cat-section-header">BAĞLI OLDUĞU ANA KATEGORİ</div>
                     <div class="form-grid-modal">
                         <div class="form-group span-2">
-                            <label for="cat_name">Kategori Adı *</label>
+                            <label for="cat_parent_id">Ana Kategori Seçin *</label>
+                            <select id="cat_parent_id" class="form-control"></select>
+                            <span class="field-error-msg" id="err_cat_parent_id"></span>
+                            <small class="form-text-muted" style="margin-top: 4px; display: block; font-size: 0.76rem; color: var(--text-muted);">
+                                ℹ Tur sayısı, mesafe ve başlangıç saati seçilen ana kategoriden devralınır.
+                            </small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SECTION 1: KATEGORİ -->
+                <div class="cat-section" id="cat_name_section">
+                    <div class="cat-section-header" id="cat_name_section_header">KATEGORİ</div>
+                    <div class="form-grid-modal">
+                        <div class="form-group span-2">
+                            <label for="cat_name" id="cat_name_label">Kategori Adı *</label>
                             <input type="text" id="cat_name" required placeholder="ör. Erkekler 19-29" class="form-control">
                             <span class="field-error-msg" id="err_cat_name"></span>
                         </div>
@@ -49,7 +79,7 @@
                 </div>
 
                 <!-- SECTION 2: BAŞLANGIÇ AYARLARI -->
-                <div class="cat-section">
+                <div class="cat-section" id="cat_start_section">
                     <div class="cat-section-header">BAŞLANGIÇ AYARLARI</div>
                     <div class="form-grid-modal">
                         <div class="form-group">
@@ -65,7 +95,7 @@
                 </div>
 
                 <!-- SECTION 3: MESAFE -->
-                <div class="cat-section">
+                <div class="cat-section" id="cat_distance_section">
                     <div class="cat-section-header">MESAFE</div>
                     <div class="form-grid-modal compact-distance-grid">
                         <!-- Lap Race Specific Fields Container -->
@@ -107,7 +137,7 @@
                 </div>
 
                 <!-- SECTION 4: RENK VE NOTLAR -->
-                <div class="cat-section">
+                <div class="cat-section" id="cat_color_notes_section">
                     <div class="cat-section-header">RENK VE NOTLAR</div>
                     <div class="form-grid-modal compact-color-notes-grid" style="grid-template-columns: 110px 1fr; align-items: center; gap: 12px;">
                         <div class="form-group" style="margin-bottom:0;">
@@ -129,6 +159,42 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" id="cat-cancel-modal">İptal</button>
                 <button type="submit" class="btn btn-primary" id="cat-submit-btn">Kategoriyi Kaydet</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modern Subcategory Add/Edit Modal Dialog -->
+<div id="subcategoryModalOverlay" class="modal-overlay" style="display:none; z-index: 10650;">
+    <div class="modal-box category-modal" style="max-width: 440px;">
+        <div class="modal-header">
+            <div>
+                <h3 class="modal-title" id="subcategoryModalTitle">Alt Kategori Ekle</h3>
+                <p class="modal-subtitle" id="subcategoryModalSubtitle">Ana Kategori: -</p>
+            </div>
+            <button type="button" class="modal-close" id="btnCloseSubcategoryModal" aria-label="Kapat">&times;</button>
+        </div>
+        <form id="subcategory-form" novalidate onsubmit="return false;">
+            <div class="modal-body" style="padding: 18px 24px;">
+                <div class="form-group" id="subcat_parent_group">
+                    <label for="subcat_parent_id">Ana Kategori *</label>
+                    <select id="subcat_parent_id" required class="form-control"></select>
+                    <span class="field-error-msg" id="err_subcat_parent_id"></span>
+                </div>
+                <input type="hidden" id="subcat_edit_id">
+                <input type="hidden" id="subcat_original_parent_id">
+
+                <div class="form-group">
+                    <label for="subcat_name">Alt Kategori Adı *</label>
+                    <input type="text" id="subcat_name" required placeholder="ör. U23, 35-39, vb." class="form-control">
+                    <span class="field-error-msg" id="err_subcat_name"></span>
+                </div>
+
+                <div id="subcategory-form-mesaj" class="form-mesaj" style="margin-top:10px;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="subcat-cancel-modal">İptal</button>
+                <button type="submit" class="btn btn-primary" id="subcat-submit-btn">Kaydet</button>
             </div>
         </form>
     </div>

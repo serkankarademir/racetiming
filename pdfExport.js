@@ -3,6 +3,13 @@ import fs from 'fs';
 import * as XLSX from 'xlsx';
 import { TimeService } from './timeService.js';
 
+export function displayValue(val) {
+    if (val === null || val === undefined) return '-';
+    const s = String(val).trim();
+    if (s === '' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '-';
+    return String(val);
+}
+
 export function setAttachmentHeader(res, filename) {
     if (!filename) filename = 'export.pdf';
     const encoded = encodeURIComponent(filename).replace(/['()]/g, escape).replace(/\*/g, '%2A');
@@ -204,7 +211,13 @@ export function formatResultForExport(entry, config, category, allCategories = [
     if (!entry) return {};
 
     const status = String(entry.status || '').toLowerCase().trim();
-    const isLapRace = config?.is_lap_race !== false && (config?.race_type === 'turlu' || config?.race_type === 'Yol Yarışı' || config?.is_lap_race === true);
+    const isLapRace = config?.is_lap_race !== false && (
+        config?.race_type === 'turlu' ||
+        config?.race_type === 'Yol Yarışı' ||
+        config?.is_lap_race === true ||
+        (!config?.race_type && config?.is_lap_race !== false) ||
+        (config?.race_type !== 'zamana_karsi' && config?.race_type !== 'tek_gecis' && config?.is_lap_race !== false)
+    );
 
     const cat = category || (allCategories || []).find(c => 
         (c.name && entry.category_name && c.name.toLowerCase() === entry.category_name.toLowerCase()) ||
@@ -227,13 +240,13 @@ export function formatResultForExport(entry, config, category, allCategories = [
     let missingLapCount = 0;
 
     if (!isOtl && !isNonFinisher && isLapRace) {
-        if (reqLaps > 0 && entry.laps_completed != null && entry.laps_completed < reqLaps && entry.laps_completed >= 0) {
+        if (entry.gap && typeof entry.gap === 'string' && /-\s*(\d+)\s*Lap/i.test(entry.gap)) {
             isIncompleteLap = true;
-            missingLapCount = reqLaps - entry.laps_completed;
-        } else if (entry.gap && typeof entry.gap === 'string' && /-\s*\d+\s*Lap/i.test(entry.gap)) {
+            const match = entry.gap.match(/(\d+)/);
+            missingLapCount = match ? parseInt(match[1], 10) : 1;
+        } else if (entry.is_incomplete_lap) {
             isIncompleteLap = true;
-            const match = entry.gap.match(/\d+/);
-            missingLapCount = match ? parseInt(match[0], 10) : 1;
+            missingLapCount = entry.missing_laps || 1;
         }
     }
 
@@ -269,19 +282,41 @@ export function formatResultForExport(entry, config, category, allCategories = [
         speedDisplay = '';
     } else if (isIncompleteLap) {
         posStr = String(entry.position != null ? entry.position : '-');
-        lapDisplay = isLapRace ? String(entry.laps_completed != null ? entry.laps_completed : (reqLaps > missingLapCount ? reqLaps - missingLapCount : '')) : '';
-        timeDisplay = '';
+        lapDisplay = isLapRace ? String((entry.laps_completed != null && entry.laps_completed > 0) ? entry.laps_completed : '-') : '';
+        timeDisplay = '-';
         gapDisplay = missingLapCount === 1 ? '-1 Lap' : `-${missingLapCount} Laps`;
         speedDisplay = '';
     } else {
-        // Normal finished athlete
-        posStr = String(entry.position != null ? entry.position : '-');
-        lapDisplay = isLapRace ? String(entry.laps_completed != null ? entry.laps_completed : (reqLaps || '-')) : '';
-        timeDisplay = entry.adjusted_time || '';
-        gapDisplay = entry.gap || '';
-        speedDisplay = (entry.adjusted_seconds > 0 && entry.avg_speed_kmh != null && !isNaN(entry.avg_speed_kmh))
-            ? Number(entry.avg_speed_kmh).toFixed(2)
-            : (entry.avg_speed || '');
+        const hasLaps = typeof entry.laps_completed === 'number' && entry.laps_completed > 0;
+        const hasTime = (typeof entry.adjusted_seconds === 'number' && entry.adjusted_seconds > 0) || (entry.adjusted_time && entry.adjusted_time !== '-' && entry.adjusted_time !== '');
+        
+        if (!hasLaps && !hasTime && status !== 'finished') {
+            // Athlete with no lap data / not started
+            posStr = '-';
+            lapDisplay = isLapRace ? '-' : '';
+            timeDisplay = '-';
+            gapDisplay = '-';
+            speedDisplay = '';
+        } else {
+            // Normal finished athlete
+            posStr = String(entry.position != null ? entry.position : '-');
+            lapDisplay = isLapRace ? String(hasLaps ? entry.laps_completed : (reqLaps || '-')) : '';
+            timeDisplay = entry.adjusted_time || '-';
+            gapDisplay = entry.gap || '-';
+            let spdVal = '';
+            if (entry.adjusted_seconds > 0) {
+                if (entry.avg_speed_kmh != null && !isNaN(entry.avg_speed_kmh) && Number(entry.avg_speed_kmh) > 0) {
+                    spdVal = `${Number(entry.avg_speed_kmh).toFixed(2)} km/h`;
+                } else if (entry.avg_speed && entry.avg_speed !== '-' && entry.avg_speed !== '—') {
+                    spdVal = String(entry.avg_speed).includes('km/h') ? entry.avg_speed : `${entry.avg_speed} km/h`;
+                } else {
+                    const dist = entry.completed_distance_km || entry.category_total_distance_km || (cat ? (cat.total_distance_km || cat.distance_km) : 0);
+                    const spd = TimeService.formatAverageSpeed(dist, entry.adjusted_seconds, true);
+                    if (spd !== '-') spdVal = spd;
+                }
+            }
+            speedDisplay = spdVal;
+        }
     }
 
     const bibStr = String(entry.bib_number != null ? entry.bib_number : '');
@@ -292,6 +327,7 @@ export function formatResultForExport(entry, config, category, allCategories = [
     const teamName = entry.team || '';
     const birthYear = String(entry.birth_year != null ? entry.birth_year : '');
     const categoryName = entry.category_name || (cat ? cat.name : '');
+    const subcategoryName = entry.subcategory_name || entry.subcategory || '';
     const chipNo = String(entry.chip_number || entry.chip_id || '');
 
     return {
@@ -327,10 +363,13 @@ export function formatResultForExport(entry, config, category, allCategories = [
         d_yili: birthYear,
         dogum_yili: birthYear,
 
-        // Category
+        // Category & Subcategory
         category: categoryName,
         category_name: categoryName,
         kategori: categoryName,
+        subcategory: subcategoryName,
+        subcategory_name: subcategoryName,
+        alt_kategori: subcategoryName,
         chip_number: chipNo,
         chip_id: chipNo,
 
@@ -367,100 +406,140 @@ export function formatResultForExport(entry, config, category, allCategories = [
 }
 
 /**
- * Determines optimal page orientation, margins, font size, and dynamic column widths.
+ * Determines optimal portrait layout, margins, font size, and dynamic column widths.
+ * Guarantees priority columns (Sıra, Numara, Ad, Soyad, Lisans, Tur, Zaman, Fark) never wrap or truncate.
+ * Team (Takım) is the flexible column sacrificed if space is tight.
  */
 export function computeTableLayout(doc, fonts, rawColumns, rows) {
-    const testFontSize = 8;
-    const paddingPerCol = 8; // 4pt left + 4pt right
-
-    const colDesiredMetrics = rawColumns.map(col => {
-        let maxTextW = doc.font(fonts.bold).fontSize(testFontSize).widthOfString(String(col.label || col.key || ''));
-        if (rows && rows.length > 0) {
-            rows.forEach(r => {
-                const val = r[col.key];
-                if (val != null && val !== '') {
-                    const str = String(val).trim();
-                    const textW = doc.font(fonts.regular).fontSize(testFontSize).widthOfString(str);
-                    if (textW > maxTextW) maxTextW = textW;
-                }
-            });
-        }
-        let minW = col.minWidth;
-        if (!minW) {
-            if (['no', '_row', 'position', 'pos'].includes(col.key)) minW = 24;
-            else if (['bib', 'bib_number'].includes(col.key)) minW = 34;
-            else if (['birth_year', 'laps', 'laps_completed'].includes(col.key)) minW = 30;
-            else if (['chip_number', 'chip_id'].includes(col.key)) minW = 38;
-            else if (['start_time', 'time', 'elapsed_time', 'adjusted_time'].includes(col.key)) minW = 48;
-            else if (['first_name', 'last_name', 'license', 'license_number'].includes(col.key)) minW = 55;
-            else if (['team', 'category', 'category_name'].includes(col.key)) minW = 70;
-            else minW = 40;
-        }
-        const naturalW = Math.max(minW, maxTextW + paddingPerCol);
-        return {
-            ...col,
-            minW,
-            naturalW
-        };
-    });
-
-    const totalNaturalW = colDesiredMetrics.reduce((sum, c) => sum + c.naturalW, 0);
-
-    // All PDF reports must ALWAYS use Portrait (vertical) orientation
     const layout = 'portrait';
     const pageWidth = 595.28;
     const pageHeight = 841.89;
 
-    // Adjust margins intelligently within Portrait (24pt - 36pt)
-    let margin = 36;
-    if (totalNaturalW > 520 || rawColumns.length >= 8) {
-        margin = 24;
-    } else if (totalNaturalW > 460 || rawColumns.length >= 6) {
-        margin = 28;
-    }
+    const isTeamCol = (key) => {
+        const k = String(key || '').toLowerCase();
+        return ['team', 'takim', 'kulup'].includes(k);
+    };
 
-    const availableWidth = pageWidth - (margin * 2);
-
-    // Font size scaling strictly optimized for Portrait
+    // Base font size and margin calculation for Portrait
+    let margin = 24;
     let fontSize = 8.0;
-    if (rawColumns.length <= 5 && totalNaturalW <= 440) {
+    if (rawColumns.length >= 10) {
+        margin = 20;
+        fontSize = 7.2;
+    } else if (rawColumns.length >= 8) {
+        margin = 22;
+        fontSize = 7.8;
+    } else if (rawColumns.length <= 5) {
+        margin = 32;
         fontSize = 8.5;
-    } else if (rawColumns.length <= 7 && totalNaturalW <= 520) {
-        fontSize = 8.0;
-    } else if (rawColumns.length <= 9 && totalNaturalW <= 620) {
-        fontSize = 7.5;
-    } else if (rawColumns.length <= 11) {
-        fontSize = 7.0;
     } else {
-        fontSize = 6.5;
+        margin = 26;
+        fontSize = 8.0;
     }
 
-    // Re-measure with final font size
-    const finalMetrics = colDesiredMetrics.map(col => {
-        let maxTextW = doc.font(fonts.bold).fontSize(fontSize).widthOfString(String(col.label || col.key || ''));
-        if (rows && rows.length > 0) {
-            rows.forEach(r => {
-                const val = r[col.key];
-                if (val != null && val !== '') {
-                    const str = String(val).trim();
-                    const textW = doc.font(fonts.regular).fontSize(fontSize).widthOfString(str);
-                    if (textW > maxTextW) maxTextW = textW;
-                }
-            });
+    let availableWidth = pageWidth - (margin * 2);
+    let paddingPerCol = 6;
+
+    function measureColumns(fSize, pad) {
+        return rawColumns.map(col => {
+            const labelStr = String(col.label || col.key || '');
+            let maxHeaderW = doc.font(fonts.bold).fontSize(fSize).widthOfString(labelStr);
+            let maxDataW = 0;
+            if (rows && rows.length > 0) {
+                rows.forEach(r => {
+                    const val = r[col.key];
+                    if (val != null && val !== '') {
+                        const str = String(val).trim();
+                        const isBold = ['last_name', 'adjusted_time', 'time', 'position', 'pos'].includes(col.key);
+                        const fontToUse = isBold ? fonts.bold : fonts.regular;
+                        const w = doc.font(fontToUse).fontSize(fSize).widthOfString(str);
+                        if (w > maxDataW) maxDataW = w;
+                    }
+                });
+            }
+
+            let minBaseline = col.minWidth || 0;
+            const k = String(col.key || '').toLowerCase();
+            if (!minBaseline) {
+                if (['no', '_row', 'position', 'pos', 'sira'].includes(k)) minBaseline = 24;
+                else if (['bib', 'bib_number'].includes(k)) minBaseline = 32;
+                else if (['birth_year', 'd_yili', 'laps', 'laps_completed', 'tur'].includes(k)) minBaseline = 24;
+                else if (['chip_number', 'chip_id', 'chip_no'].includes(k)) minBaseline = 34;
+                else if (['start_time', 'saat'].includes(k)) minBaseline = 44;
+                else if (['time', 'elapsed_time', 'adjusted_time', 'zaman'].includes(k)) minBaseline = 48;
+                else if (['gap', 'fark'].includes(k)) minBaseline = 44;
+                else if (['avg_speed', 'ort_hiz'].includes(k)) minBaseline = 38;
+                else if (['first_name', 'ad'].includes(k)) minBaseline = 45;
+                else if (['last_name', 'soyad'].includes(k)) minBaseline = 48;
+                else if (['license', 'license_number', 'lisans'].includes(k)) minBaseline = 48;
+                else if (['category', 'category_name', 'subcategory', 'subcategory_name'].includes(k)) minBaseline = 50;
+                else if (['team', 'takim'].includes(k)) minBaseline = 40;
+                else minBaseline = 35;
+            }
+
+            const neededContentW = Math.max(maxHeaderW, maxDataW) + pad;
+            const effectiveMinW = Math.max(minBaseline, neededContentW);
+
+            return {
+                ...col,
+                maxHeaderW,
+                maxDataW,
+                neededContentW,
+                minW: effectiveMinW,
+                isTeam: isTeamCol(col.key)
+            };
+        });
+    }
+
+    let measuredCols = measureColumns(fontSize, paddingPerCol);
+    let totalNeeded = measuredCols.reduce((sum, c) => sum + c.minW, 0);
+
+    // If totalNeeded exceeds availableWidth, reduce Team column first
+    if (totalNeeded > availableWidth) {
+        const teamCol = measuredCols.find(c => c.isTeam);
+        if (teamCol) {
+            const excess = totalNeeded - availableWidth;
+            const reducible = Math.max(0, teamCol.minW - 35);
+            const reduction = Math.min(excess, reducible);
+            teamCol.minW -= reduction;
+            totalNeeded -= reduction;
         }
-        const desiredW = Math.max(col.minW, maxTextW + paddingPerCol);
-        return {
-            ...col,
-            desiredW
-        };
+
+        if (totalNeeded > availableWidth && fontSize > 7.0) {
+            fontSize = Math.max(6.8, fontSize - 0.6);
+            paddingPerCol = 5;
+            margin = 20;
+            availableWidth = pageWidth - (margin * 2);
+            measuredCols = measureColumns(fontSize, paddingPerCol);
+            totalNeeded = measuredCols.reduce((sum, c) => sum + c.minW, 0);
+
+            if (totalNeeded > availableWidth) {
+                const tc = measuredCols.find(c => c.isTeam);
+                if (tc) {
+                    const excess = totalNeeded - availableWidth;
+                    const reducible = Math.max(0, tc.minW - 30);
+                    const reduction = Math.min(excess, reducible);
+                    tc.minW -= reduction;
+                    totalNeeded -= reduction;
+                }
+            }
+        }
+    }
+
+    // Allocate final column widths: priority columns keep their full content width
+    const extraSpace = Math.max(0, availableWidth - totalNeeded);
+    let totalExtraWeight = 0;
+    measuredCols.forEach(c => {
+        if (c.isTeam) c.weight = 3.0;
+        else if (['first_name', 'last_name', 'license', 'category', 'category_name', 'subcategory'].includes(c.key)) c.weight = 1.0;
+        else c.weight = 0.2;
+        totalExtraWeight += c.weight;
     });
 
-    const sumDesired = finalMetrics.reduce((sum, c) => sum + c.desiredW, 0);
-
     let currentX = margin;
-    const finalColumns = finalMetrics.map((c, idx) => {
-        let width = (c.desiredW / sumDesired) * availableWidth;
-        if (idx === finalMetrics.length - 1) {
+    const finalColumns = measuredCols.map((c, idx) => {
+        let width = c.minW + (totalExtraWeight > 0 ? (c.weight / totalExtraWeight) * extraSpace : 0);
+        if (idx === measuredCols.length - 1) {
             width = availableWidth - (currentX - margin);
         }
         const colObj = {
@@ -557,18 +636,13 @@ function drawHeader(doc, fonts, reportTitle, raceName, categoryName, metadata, c
     doc.font(fonts.regular).fontSize(9).fillColor('#1e293b');
     const metaY = currentY + 5;
 
+    const metaSpeed = (metadata.avg_speed && metadata.avg_speed !== '-' && metadata.avg_speed !== '—') ? metadata.avg_speed : '-';
     const metaItems = [
         `Tarih: ${metadata.date || '-'}`,
         `Saat: ${metadata.time || '-'}`,
-        `Mesafe: ${metadata.distance || '-'}`
+        `Mesafe: ${metadata.distance || '-'}`,
+        `Ort.Hız: ${metaSpeed}`
     ];
-
-    if (metadata.show_avg_speed !== false && (metadata.avg_speed || metadata.winner_speed)) {
-        const avgSpeedVal = metadata.avg_speed || metadata.winner_speed;
-        metaItems.push(`Ort. Hız: ${avgSpeedVal}`);
-    } else if (metadata.is_lap_race && metadata.laps) {
-        metaItems.push(`Tur: ${metadata.laps}`);
-    }
 
     const colWidth = availableWidth / metaItems.length;
     metaItems.forEach((item, idx) => {
@@ -696,32 +770,49 @@ export function generateStartListPDF(res, data, config, categoryId, teamParam, t
         show_avg_speed: false
     };
 
+    const hasSubcats = Boolean(config?.has_subcategories);
+    const isOverall = !category;
+
     const rawCols = [
         { key: 'no', label: 'No.', minWidth: 24, align: 'center' },
         { key: 'bib', label: 'Sırt No', minWidth: 36, align: 'center' },
         { key: 'first_name', label: 'Ad', minWidth: 55, align: 'left' },
         { key: 'last_name', label: 'Soyad', minWidth: 55, align: 'left' },
         { key: 'license', label: 'Lisans No', minWidth: 55, align: 'left' },
-        { key: 'team', label: 'Takım', minWidth: 75, align: 'left' },
-        { key: 'birth_year', label: 'D.Yılı', minWidth: 32, align: 'center' },
+        { key: 'team', label: 'Takım', minWidth: 70, align: 'left' },
+        { key: 'birth_year', label: 'D.Yılı', minWidth: 32, align: 'center' }
+    ];
+
+    if (isOverall) {
+        rawCols.push({ key: 'category', label: 'Kategori', minWidth: 48, align: 'left' });
+    }
+
+    if (hasSubcats) {
+        rawCols.push({ key: 'subcategory', label: 'Alt Kategori', minWidth: 48, align: 'left' });
+    }
+
+    rawCols.push(
         { key: 'chip_no', label: 'Çip No', minWidth: 36, align: 'center' },
         { key: 'chip_id', label: 'Çip ID', minWidth: 44, align: 'center' },
         { key: 'start_time', label: 'Start Saati', minWidth: 52, align: 'center' }
-    ];
+    );
 
     const athleteRowObjs = athletes.map((a, idx) => {
-        const cat = data.categories.find(c => c.id === a.category_id);
+        const cat = data?.categories ? data.categories.find(c => c.id === a.category_id) : null;
+        const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === a.subcategory_id) : null;
         return {
             no: String(idx + 1),
-            bib: String(a.bib_number || '-'),
-            first_name: a.first_name || '-',
-            last_name: a.last_name || '-',
-            license: a.license_number || '-',
-            team: a.team || '-',
-            birth_year: String(a.birth_year || '-'),
-            chip_no: a.chip_number || '-',
-            chip_id: a.chip_id || '-',
-            start_time: a.start_time || (cat ? cat.start_time : null) || '-'
+            bib: displayValue(a.bib_number),
+            first_name: displayValue(a.first_name),
+            last_name: displayValue(a.last_name),
+            license: displayValue(a.license_number),
+            team: displayValue(a.team),
+            birth_year: displayValue(a.birth_year),
+            category: displayValue(a.category_name || (cat ? cat.name : null)),
+            subcategory: displayValue(a.subcategory_name || (sub ? sub.name : null)),
+            chip_no: displayValue(a.chip_number),
+            chip_id: displayValue(a.chip_id),
+            start_time: displayValue(a.print_start_time || a.athlete_start_time || a.start_time || (cat ? cat.start_time : null))
         };
     });
 
@@ -914,7 +1005,7 @@ export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metad
             doc.font(fonts.regular).fontSize(fontSize).fillColor('#0f172a');
 
             columns.forEach(col => {
-                let val = r[col.key];
+                let val = displayValue(r[col.key]);
                 const cellText = fitTextToWidth(doc, val, col.width - 6, fonts.regular, fontSize);
                 if (cellText) {
                     doc.text(cellText, col.x + 3, currentY + 5, {
@@ -976,26 +1067,56 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
 
     const isLapRace = config?.is_lap_race !== false;
 
-    const winner = rankedEntries.find(e => e.status === 'finished' && e.adjusted_seconds > 0);
-    let winnerSpeedStr = '—';
-    if (winner && winner.adjusted_seconds > 0) {
-        let winDist = winner.completed_distance_km || winner.category_total_distance_km || 0;
-        if (!winDist && category && category.total_distance_km) {
-            winDist = category.total_distance_km;
-        }
-        if (winDist > 0) {
-            const spd = winDist / (winner.adjusted_seconds / 3600);
-            winnerSpeedStr = `${spd.toFixed(2)} km/h`;
+    const leader = rankedEntries.find(e => (!e.status || e.status === 'finished' || !['dnf', 'dns', 'dq', 'otl', 'not_started'].includes(String(e.status).toLowerCase())) && e.adjusted_seconds > 0);
+    let leaderSpeedStr = '-';
+    if (leader && leader.adjusted_seconds > 0) {
+        if (leader.avg_speed_str && leader.avg_speed_str !== '-' && leader.avg_speed_str !== '—') {
+            leaderSpeedStr = leader.avg_speed_str;
+        } else if (leader.avg_speed && leader.avg_speed !== '-' && leader.avg_speed !== '—') {
+            leaderSpeedStr = String(leader.avg_speed).includes('km/h') ? leader.avg_speed : `${leader.avg_speed} km/h`;
+        } else if (leader.avg_speed_kmh != null && !isNaN(leader.avg_speed_kmh) && Number(leader.avg_speed_kmh) > 0) {
+            leaderSpeedStr = `${Number(leader.avg_speed_kmh).toFixed(2)} km/h`;
         }
     }
 
-    const distStr = getDistanceText(category, data.categories, isLapRace);
+    const formatDistanceKm = (distKm) => {
+        if (distKm == null || isNaN(distKm) || distKm <= 0) return '-';
+        const num = Number(distKm);
+        if (Number.isInteger(num)) return `${num} km`;
+        const fixed = num.toFixed(2);
+        return `${fixed.replace(/\.?0+$/, '')} km`;
+    };
+
+    let distStr = '-';
+    if (isLapRace) {
+        if (leader && (leader.completed_distance_km > 0 || leader.laps_completed > 0)) {
+            let leaderDist = 0;
+            if (leader.completed_distance_km > 0) {
+                leaderDist = leader.completed_distance_km;
+            } else if (category) {
+                const lapDist = parseFloat(category.lap_distance_km || 0);
+                if (category.first_lap_different && category.first_lap_distance_km) {
+                    leaderDist = parseFloat(category.first_lap_distance_km) + Math.max(0, (leader.laps_completed || 1) - 1) * lapDist;
+                } else {
+                    leaderDist = (leader.laps_completed || 1) * lapDist;
+                }
+            }
+            distStr = formatDistanceKm(leaderDist);
+        } else if (category && (category.total_distance_km || category.distance_km)) {
+            distStr = formatDistanceKm(parseFloat(category.total_distance_km || category.distance_km));
+        } else if (config && (config.total_distance_km || config.race_distance_km)) {
+            distStr = formatDistanceKm(parseFloat(config.total_distance_km || config.race_distance_km));
+        }
+    } else {
+        const d = category ? parseFloat(category.total_distance_km || category.distance_km || 0) : parseFloat(config?.total_distance_km || config?.race_distance_km || 0);
+        distStr = formatDistanceKm(d);
+    }
 
     const metadata = {
         date: TimeService.formatDisplayDate(config?.race_date, timeZone),
-        time: category?.start_time || '--:--:--',
+        time: category?.start_time || config?.start_time || '--:--:--',
         distance: distStr,
-        avg_speed: winnerSpeedStr,
+        avg_speed: leaderSpeedStr || '-',
         is_lap_race: isLapRace
     };
 
@@ -1013,6 +1134,10 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
 
     if (isOverall) {
         rawCols.push({ key: 'category', label: 'Kategori', minWidth: 48, align: 'left' });
+    }
+
+    if (config?.has_subcategories) {
+        rawCols.push({ key: 'subcategory', label: 'Alt Kategori', minWidth: 45, align: 'left' });
     }
 
     if (isLapRace) {
@@ -1082,11 +1207,23 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
 
     rankedEntries.forEach((e, idx) => {
         const s = String(e.status || '').toLowerCase();
-        if (s === 'dns' || s === 'not_started') dnsCount++;
-        else if (s === 'dnf') dnfCount++;
-        else if (s === 'dq') dqCount++;
-        else if (s === 'otl') otlCount++;
-        else finishedCount++;
+        if (s === 'dns' || s === 'not_started') {
+            dnsCount++;
+        } else if (s === 'dnf') {
+            dnfCount++;
+        } else if (s === 'dq') {
+            dqCount++;
+        } else if (s === 'otl') {
+            otlCount++;
+        } else {
+            const hasValidRank = (typeof e.position === 'number' && e.position > 0) || (typeof e.position === 'string' && !isNaN(parseInt(e.position, 10)) && parseInt(e.position, 10) > 0);
+            const hasValidFinishTime = (typeof e.adjusted_seconds === 'number' && e.adjusted_seconds > 0) || (e.adjusted_time && e.adjusted_time !== '-' && e.adjusted_time !== '');
+            const isIncompleteLap = (e.gap && typeof e.gap === 'string' && /-\s*\d+\s*Lap/i.test(e.gap)) || (typeof e.laps_completed === 'number' && e.laps_completed > 0 && isLapRace);
+
+            if (hasValidRank && (hasValidFinishTime || isIncompleteLap)) {
+                finishedCount++;
+            }
+        }
 
         if (currentY + rowHeight > pageMaxY) {
             doc.addPage();
@@ -1134,7 +1271,7 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
         currentY += 14;
     }
 
-    let summaryText = `Total: ${totalCount}    Finished: ${finishedCount}    DNF: ${dnfCount}    DNS: ${dnsCount}    DQ: ${dqCount}`;
+    let summaryText = `Toplam: ${totalCount}    Bitiren: ${finishedCount}    DNF: ${dnfCount}    DNS: ${dnsCount}    DQ: ${dqCount}`;
     if (otlCount > 0) summaryText += `    OTL: ${otlCount}`;
     doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke('#f8fafc', '#cbd5e1');
     doc.font(fonts.regular).fontSize(8.5).fillColor('#0f172a');
@@ -1175,16 +1312,13 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
     const titleRow2 = [subtitle ? `${subtitle} – ${config?.race_type || 'Yol Yarışı'}` : (config?.race_type || 'Yol Yarışı')];
     const titleRow3 = [reportTitle || 'Rapor'];
 
-    const infoRow = ['Tarih:', metadata?.date || '-', 'Saat:', metadata?.time || '--:--:--'];
-    if (metadata?.distance) {
-        infoRow.push('Mesafe:', metadata.distance);
-    }
-    if (metadata?.avg_speed && metadata.avg_speed !== '—' && metadata.avg_speed !== '-') {
-        infoRow.push('Ort. Hız:', metadata.avg_speed);
-    }
-    if (metadata?.laps) {
-        infoRow.push('Tur:', String(metadata.laps));
-    }
+    const speedVal = (metadata?.avg_speed && metadata.avg_speed !== '—' && metadata.avg_speed !== '-') ? metadata.avg_speed : '-';
+    const infoRow = [
+        'Tarih:', metadata?.date || '-',
+        'Saat:', metadata?.time || '--:--:--',
+        'Mesafe:', metadata?.distance || '-',
+        'Ort.Hız:', speedVal
+    ];
 
     const tableHeaders = inputCols.map(c => c.label || c.key);
 
@@ -1201,7 +1335,7 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
         rows.forEach(r => {
             const rowData = inputCols.map(c => {
                 const val = r[c.key];
-                return (val == null) ? '' : val;
+                return displayValue(val);
             });
             sheetRows.push(rowData);
         });
@@ -1225,13 +1359,26 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
         if (rows && rows.length > 0) {
             rows.forEach(r => {
                 const val = r[col.key];
-                if (val != null) {
+                if (val != null && val !== '') {
                     const l = String(val).length;
                     if (l > maxLen) maxLen = l;
                 }
             });
         }
-        return { wch: Math.max(12, maxLen + 3) };
+        let minW = 12;
+        const k = String(col.key || '').toLowerCase();
+        if (['pos', 'position', 'sira', '_row', 'no'].includes(k)) minW = 8;
+        else if (['bib', 'bib_number', 'no'].includes(k)) minW = 10;
+        else if (['tur', 'laps', 'laps_completed', 'lap_count'].includes(k)) minW = 8;
+        else if (['birth_year', 'd_yili'].includes(k)) minW = 8;
+        else if (['zaman', 'time', 'adjusted_time', 'elapsed_time', 'start_time'].includes(k)) minW = 14;
+        else if (['fark', 'gap'].includes(k)) minW = 14;
+        else if (['ort_hiz', 'avg_speed', 'speed'].includes(k)) minW = 12;
+        else if (['team', 'takim'].includes(k)) minW = 18;
+        else if (['license', 'license_number', 'lisans'].includes(k)) minW = 15;
+        else if (['first_name', 'ad', 'last_name', 'soyad'].includes(k)) minW = 14;
+        else if (['category', 'category_name', 'subcategory', 'subcategory_name'].includes(k)) minW = 16;
+        return { wch: Math.max(minW, maxLen + 3) };
     });
 
     ws['!pageSetup'] = { orientation: 'portrait' };

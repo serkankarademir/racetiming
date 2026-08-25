@@ -45,11 +45,12 @@ const dialogs = (() => {
         });
     }
 
-    function confirmDialog(message, title) {
+    function confirmDialog(message, title, okText = 'Onayla', cancelText = 'İptal', isDanger = false) {
         return new Promise((resolve) => {
+            const btnClass = isDanger ? 'btn btn-danger' : 'btn btn-primary';
             const overlay = build('alertTriangle', title || 'Onay Gerekiyor', message, `
-                <button class="btn" data-action="cancel">İptal</button>
-                <button class="btn btn-primary" data-action="ok">Onayla</button>
+                <button class="btn" data-action="cancel">${cancelText}</button>
+                <button class="${btnClass}" data-action="ok">${okText}</button>
             `);
             ensureRoot().appendChild(overlay);
 

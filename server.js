@@ -204,14 +204,22 @@ function getPublishedResultsPayload() {
 
     const categoryResults = {};
     const categoryCounts = {};
+    const isLap = cfg ? cfg.is_lap_race !== false : true;
     Object.keys(byCategory).forEach(catName => {
-        const catGroup = rankGroup(byCategory[catName]);
-        categoryResults[catName] = applyResultsDisplayRules(catGroup);
+        const catGroup = applyResultsDisplayRules(rankGroup(byCategory[catName], cfg), cfg);
+        categoryResults[catName] = catGroup;
         categoryCounts[catName] = {
-            starters: catGroup.filter(e => e.status !== 'dns').length,
-            finishers: catGroup.filter(e => e.status === 'finished').length,
+            starters: catGroup.filter(e => e.status !== 'dns' && e.status !== 'not_started').length,
+            finishers: catGroup.filter(e => {
+                const s = String(e.status || '').toLowerCase();
+                if (s === 'dns' || s === 'not_started' || s === 'dnf' || s === 'dq' || s === 'otl') return false;
+                const hasValidRank = (typeof e.position === 'number' && e.position > 0) || (!isNaN(parseInt(e.position, 10)) && parseInt(e.position, 10) > 0);
+                const hasValidFinishTime = (typeof e.adjusted_seconds === 'number' && e.adjusted_seconds > 0) || (e.adjusted_time && e.adjusted_time !== '-' && e.adjusted_time !== '');
+                const isIncomplete = (e.gap && typeof e.gap === 'string' && /-\s*\d+\s*Lap/i.test(e.gap)) || (typeof e.laps_completed === 'number' && e.laps_completed > 0 && isLap);
+                return hasValidRank && (hasValidFinishTime || isIncomplete);
+            }).length,
             dnf: catGroup.filter(e => e.status === 'dnf').length,
-            dns: catGroup.filter(e => e.status === 'dns').length,
+            dns: catGroup.filter(e => e.status === 'dns' || e.status === 'not_started').length,
             dq: catGroup.filter(e => e.status === 'dq').length,
             otl: catGroup.filter(e => e.status === 'otl').length
         };
@@ -457,6 +465,26 @@ function saveClockState(name, state) {
     syncActiveUmutFile(name);
 }
 
+function displayExportValue(value) {
+    if (value === null || value === undefined) return '-';
+    const s = String(value).trim();
+    if (s === '' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return '-';
+    return String(value);
+}
+
+function parseAthleteStringField(val) {
+    if (val === null || val === undefined) return null;
+    const s = String(val).trim();
+    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return null;
+    return s;
+}
+
+function normalizeChipValue(val) {
+    if (val == null) return '-';
+    const s = String(val).trim();
+    return s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' ? '-' : s;
+}
+
 function sanitizeProjectData(data) {
     if (!data) return { data, dataModified: false };
     let dataModified = false;
@@ -465,6 +493,18 @@ function sanitizeProjectData(data) {
         data.categories = [];
         dataModified = true;
     }
+
+    if (!data.nextSubcategoryId) {
+        data.nextSubcategoryId = 1;
+        dataModified = true;
+    }
+
+    data.categories.forEach(cat => {
+        if (!Array.isArray(cat.subcategories)) {
+            cat.subcategories = [];
+            dataModified = true;
+        }
+    });
 
     if (!Array.isArray(data.athletes)) {
         data.athletes = [];
@@ -476,9 +516,54 @@ function sanitizeProjectData(data) {
     data.athletes.forEach(athlete => {
         if (athlete.category_id !== null && athlete.category_id !== undefined && !validCategoryIds.has(Number(athlete.category_id))) {
             athlete.category_id = null;
+            athlete.subcategory_id = null;
             dataModified = true;
         } else if (athlete.category_id !== null && athlete.category_id !== undefined) {
             athlete.category_id = Number(athlete.category_id);
+            if (athlete.subcategory_id !== null && athlete.subcategory_id !== undefined) {
+                const parentCat = data.categories.find(c => c.id === athlete.category_id);
+                const validSub = (parentCat && Array.isArray(parentCat.subcategories))
+                    ? parentCat.subcategories.find(s => s.id === Number(athlete.subcategory_id))
+                    : null;
+                if (!validSub) {
+                    athlete.subcategory_id = null;
+                    dataModified = true;
+                } else {
+                    athlete.subcategory_id = Number(athlete.subcategory_id);
+                }
+            }
+        }
+
+        ['first_name', 'last_name', 'license_number', 'team', 'athlete_start_time', 'print_start_time', 'saat'].forEach(f => {
+            if (athlete[f] != null) {
+                const s = String(athlete[f]).trim();
+                if (s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '') {
+                    athlete[f] = (f === 'first_name') ? (athlete[f] || 'Unknown') : null;
+                    dataModified = true;
+                }
+            }
+        });
+
+        if (athlete.birth_year != null) {
+            const s = String(athlete.birth_year).trim();
+            if (s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '' || isNaN(Number(s))) {
+                athlete.birth_year = null;
+                dataModified = true;
+            } else {
+                athlete.birth_year = Number(s);
+            }
+        }
+
+        const normChipNo = normalizeChipValue(athlete.chip_number);
+        if (athlete.chip_number !== normChipNo) {
+            athlete.chip_number = normChipNo;
+            dataModified = true;
+        }
+
+        const normChipId = normalizeChipValue(athlete.chip_id);
+        if (athlete.chip_id !== normChipId) {
+            athlete.chip_id = normChipId;
+            dataModified = true;
         }
     });
 
@@ -491,6 +576,7 @@ function loadProjectData(name) {
     if (!fs.existsSync(file)) {
         data = {
             nextCategoryId: 1,
+            nextSubcategoryId: 1,
             nextAthleteId: 1,
             nextLapId: 1,
             categories: [],
@@ -840,47 +926,92 @@ function getApplicationState() {
     };
 }
 
+function getCurrentChronometerElapsedMs() {
+    ensureActiveProject();
+    if (!activeProjectName) return 0;
+    const state = loadClockState(activeProjectName);
+    return Math.max(0, Math.round(getElapsedSecondsPrecise(state) * 1000));
+}
+
 function getCurrentElapsedTimeStr(tz = null) {
     ensureActiveProject();
     if (!activeProjectName) throw new Error('Açık bir yarış yok');
     const state = loadClockState(activeProjectName);
     const cfg = loadProjectConfig(activeProjectName) || {};
     const isTT = isTimeTrialRace(cfg);
-    if (isTT && state.running) {
-        const timeZone = TimeService.getTimeZone(tz);
-        return TimeService.formatTimeWithMs(new Date(TimeService.nowMs()), timeZone);
-    }
     return secondsToTimeStr(getElapsedSecondsPrecise(state), isTT);
+}
+
+function getAthleteExitSeconds(startStr, clockState, tz = null) {
+    if (!startStr || startStr === '-') return null;
+    const str = String(startStr).trim();
+    if (!str || str === '-') return null;
+
+    const secs = timeStrToSeconds(str);
+
+    if (clockState && clockState.start_timestamp && secs >= 3600) {
+        const raceStartDt = new Date(clockState.start_timestamp);
+        const timeZone = TimeService.getTimeZone(tz);
+        const athleteDt = TimeService.getCustomStartTimestamp(str, raceStartDt, timeZone);
+        if (athleteDt) {
+            const diffSecs = (athleteDt.getTime() - raceStartDt.getTime()) / 1000.0;
+            if (diffSecs >= 0 && diffSecs < 86400) {
+                return diffSecs;
+            }
+        }
+    }
+
+    return secs >= 0 ? secs : null;
 }
 
 function isAthleteStartedTimeTrial(athleteStartTime, clockState, tz = null) {
     if (!athleteStartTime || !clockState) return false;
-    const timeZone = TimeService.getTimeZone(tz);
-    const startStr = String(athleteStartTime).trim();
-    if (!startStr || startStr === '-') return false;
+    const exitSecs = getAthleteExitSeconds(athleteStartTime, clockState, tz);
+    if (exitSecs === null) return false;
 
-    if (clockState.running) {
-        const nowMs = TimeService.nowMs();
-        if (clockState.start_timestamp) {
-            const raceStartDt = new Date(clockState.start_timestamp);
-            const athleteStartDt = TimeService.getCustomStartTimestamp(startStr, raceStartDt, timeZone);
-            return nowMs >= athleteStartDt.getTime();
-        } else {
-            const currentClockTimeStr = TimeService.formatTimeWithMs(new Date(nowMs), timeZone);
-            const currentMs = TimeService.toEpochMs(currentClockTimeStr);
-            const athleteStartMs = TimeService.toEpochMs(startStr);
-            if (currentMs !== null && athleteStartMs !== null) {
-                return currentMs >= athleteStartMs;
-            }
+    const elapsedSecs = getElapsedSecondsPrecise(clockState);
+    if (!clockState.running && elapsedSecs === 0) return false;
+
+    return elapsedSecs >= exitSecs;
+}
+
+function getAthleteAuthoritativeStatus(athlete, data, clockState = null) {
+    if (!athlete) return { status: 'registered', label: 'Kayıtlı' };
+
+    const rawStatus = String(athlete.status || 'registered').toLowerCase();
+    if (rawStatus === 'dq') return { status: 'dq', label: 'DQ' };
+    if (rawStatus === 'dnf') return { status: 'dnf', label: 'DNF' };
+    if (rawStatus === 'dns') return { status: 'dns', label: 'DNS' };
+    if (rawStatus === 'otl') return { status: 'otl', label: 'OTL' };
+
+    const cfg = (data && data.config) ? data.config : (activeProjectName ? loadProjectConfig(activeProjectName) : {});
+    const isTT = isTimeTrialRace(cfg);
+    const cat = data?.categories?.find(c => c.id === athlete.category_id);
+    const isLap = cfg ? (cfg.is_lap_race !== false) : true;
+    const requiredLaps = isLap ? (cat ? (cat.number_of_laps || cat.laps || 1) : 1) : 1;
+
+    const athleteLaps = (data?.laps || []).filter(l => l.athlete_id === athlete.id && !l.removed);
+    const clk = clockState || (activeProjectName ? loadClockState(activeProjectName) : null);
+    const isClockRunning = clk ? Boolean(clk.running) : false;
+
+    if (isTT) {
+        if (athleteLaps.length >= 1) {
+            return { status: 'finished', label: 'Bitirdi' };
         }
-    } else if (clockState.paused || (clockState.frozen_elapsed_seconds && clockState.frozen_elapsed_seconds > 0)) {
-        if (clockState.start_timestamp) {
-            const frozenMs = new Date(clockState.start_timestamp).getTime() + (Number(clockState.frozen_elapsed_seconds || 0) * 1000);
-            const athleteStartDt = TimeService.getCustomStartTimestamp(startStr, new Date(clockState.start_timestamp), timeZone);
-            return frozenMs >= athleteStartDt.getTime();
+        const startTimeStr = getAthleteStartTime(athlete);
+        if (startTimeStr && isAthleteStartedTimeTrial(startTimeStr, clk)) {
+            return { status: 'started', label: 'Start Aldı' };
         }
+        return { status: 'registered', label: 'Kayıtlı' };
+    } else {
+        if ((isLap && athleteLaps.length >= requiredLaps && requiredLaps > 0) || (!isLap && athleteLaps.length >= 1)) {
+            return { status: 'finished', label: 'Bitirdi' };
+        }
+        if (athleteLaps.length > 0 || isClockRunning) {
+            return { status: 'active', label: 'Yarışta' };
+        }
+        return { status: 'registered', label: 'Kayıtlı' };
     }
-    return false;
 }
 
 // --- Wave Start Correction ---
@@ -1055,6 +1186,7 @@ app.post('/api/project/create', (req, res) => {
         description: data.description || '',
         is_lap_race: isTT ? false : (data.is_lap_race !== false),
         is_time_trial: isTT,
+        has_subcategories: Boolean(data.has_subcategories),
         official_left_title: data.official_left_title || 'Finiş Hakemi',
         official_left_name: data.official_left_name || '',
         official_right_title: (!data.official_right_title || data.official_right_title === 'Baş Hakem') ? 'Yarış Komiseri' : data.official_right_title,
@@ -1067,6 +1199,7 @@ app.post('/api/project/create', (req, res) => {
     saveProjectConfig(name, config);
     saveProjectData(name, {
         nextCategoryId: 1,
+        nextSubcategoryId: 1,
         nextAthleteId: 1,
         nextLapId: 1,
         categories: [],
@@ -1447,6 +1580,14 @@ function normalizeCategory(c, isLap = true) {
         }
     }
 
+    const subcategories = Array.isArray(c.subcategories)
+        ? c.subcategories.map(s => ({
+            id: Number(s.id),
+            name: String(s.name || '').trim(),
+            sort_order: s.sort_order || 0
+        })).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+        : [];
+
     return {
         ...c,
         number_of_laps: isLap ? numLaps : null,
@@ -1454,7 +1595,8 @@ function normalizeCategory(c, isLap = true) {
         lap_distance_km: isLap ? lapDist : null,
         first_lap_different: isLap ? firstDiff : false,
         first_lap_distance_km: (isLap && firstDiff) ? firstDist : null,
-        total_distance_km: parseFloat((totDist || 0).toFixed(2))
+        total_distance_km: parseFloat((totDist || 0).toFixed(2)),
+        subcategories: subcategories
     };
 }
 
@@ -1514,12 +1656,13 @@ app.post('/api/categories', requireActiveProject, (req, res) => {
         lap_distance_km: lapDist,
         first_lap_different: firstDiff,
         first_lap_distance_km: firstDist,
-        total_distance_km: totDist
+        total_distance_km: totDist,
+        subcategories: []
     };
 
     data.categories.push(category);
     saveProjectData(activeProjectName, data);
-    res.status(201).json(category);
+    res.status(201).json(normalizeCategory(category, isLap));
 });
 
 app.put('/api/categories/:id', requireActiveProject, (req, res) => {
@@ -1599,6 +1742,117 @@ app.put('/api/categories/:id', requireActiveProject, (req, res) => {
     res.json(normalizeCategory(cat, isLap));
 });
 
+// --- Subcategories Endpoints ---
+app.post('/api/categories/:id/subcategories', requireActiveProject, (req, res) => {
+    const catId = Number(req.params.id);
+    const data = loadProjectData(activeProjectName);
+    const cat = data.categories.find(c => c.id === catId);
+    if (!cat) return res.status(404).json({ error: 'Ana kategori bulunamadı' });
+
+    const name = (req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Alt kategori adı zorunludur' });
+
+    if (!Array.isArray(cat.subcategories)) {
+        cat.subcategories = [];
+    }
+
+    if (cat.subcategories.some(s => (s.name || '').trim().toLowerCase() === name.toLowerCase())) {
+        return res.status(400).json({ error: `'${name}' adında bir alt kategori bu kategoride zaten var` });
+    }
+
+    if (!data.nextSubcategoryId) data.nextSubcategoryId = 1;
+    const subcategory = {
+        id: data.nextSubcategoryId++,
+        name: name,
+        sort_order: cat.subcategories.length
+    };
+
+    cat.subcategories.push(subcategory);
+    saveProjectData(activeProjectName, data);
+
+    const config = loadProjectConfig(activeProjectName);
+    if (config && !config.has_subcategories) {
+        config.has_subcategories = true;
+        saveProjectConfig(activeProjectName, config);
+    }
+
+    res.status(201).json({
+        success: true,
+        subcategory,
+        category: normalizeCategory(cat, true)
+    });
+});
+
+app.put('/api/categories/:id/subcategories/:subId', requireActiveProject, (req, res) => {
+    const catId = Number(req.params.id);
+    const subId = Number(req.params.subId);
+    const newParentId = req.body?.new_parent_id ? Number(req.body.new_parent_id) : catId;
+    const data = loadProjectData(activeProjectName);
+    const cat = data.categories.find(c => c.id === catId);
+    if (!cat) return res.status(404).json({ error: 'Ana kategori bulunamadı' });
+
+    if (!Array.isArray(cat.subcategories)) cat.subcategories = [];
+    const subIdx = cat.subcategories.findIndex(s => s.id === subId);
+    if (subIdx === -1) return res.status(404).json({ error: 'Alt kategori bulunamadı' });
+    const sub = cat.subcategories[subIdx];
+
+    const name = (req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Alt kategori adı zorunludur' });
+
+    const targetCat = (newParentId !== catId) ? data.categories.find(c => c.id === newParentId) : cat;
+    if (!targetCat) return res.status(404).json({ error: 'Yeni ana kategori bulunamadı' });
+    if (!Array.isArray(targetCat.subcategories)) targetCat.subcategories = [];
+
+    const duplicate = targetCat.subcategories.find(s => s.id !== subId && (s.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (duplicate) {
+        return res.status(400).json({ error: `'${name}' adında bir alt kategori bu kategoride zaten var` });
+    }
+
+    sub.name = name;
+
+    if (newParentId !== catId) {
+        cat.subcategories.splice(subIdx, 1);
+        sub.sort_order = targetCat.subcategories.length;
+        targetCat.subcategories.push(sub);
+
+        // Update athletes previously assigned to this subcategory
+        data.athletes.forEach(a => {
+            if (a.subcategory_id === subId) {
+                a.category_id = newParentId;
+            }
+        });
+    }
+
+    saveProjectData(activeProjectName, data);
+
+    res.json({
+        success: true,
+        subcategory: sub,
+        category: normalizeCategory(targetCat, true)
+    });
+});
+
+app.delete('/api/categories/:id/subcategories/:subId', requireActiveProject, (req, res) => {
+    const catId = Number(req.params.id);
+    const subId = Number(req.params.subId);
+    const data = loadProjectData(activeProjectName);
+    const cat = data.categories.find(c => c.id === catId);
+    if (!cat) return res.status(404).json({ error: 'Ana kategori bulunamadı' });
+
+    if (!Array.isArray(cat.subcategories)) cat.subcategories = [];
+    cat.subcategories = cat.subcategories.filter(s => s.id !== subId);
+
+    // Clear subcategory_id for athletes assigned to this subcategory
+    data.athletes.forEach(a => {
+        if (a.category_id === catId && a.subcategory_id === subId) {
+            a.subcategory_id = null;
+        }
+    });
+
+    saveProjectData(activeProjectName, data);
+    res.json({ success: true, category: normalizeCategory(cat, true) });
+});
+
 app.post('/api/categories/:id/note', requireActiveProject, (req, res) => {
     const catId = Number(req.params.id);
     const data = loadProjectData(activeProjectName);
@@ -1640,15 +1894,24 @@ app.get('/api/athletes', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
     const search = (req.query.search || '').toLowerCase().trim();
     const categoryId = req.query.category_id ? Number(req.query.category_id) : null;
+    const subcategoryId = req.query.subcategory_id ? Number(req.query.subcategory_id) : null;
     const teamParam = (req.query.team || '').toLowerCase().trim();
 
     let list = data.athletes.map(a => {
         const cat = data.categories.find(c => c.id === a.category_id);
+        const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === a.subcategory_id) : null;
         const athleteLaps = data.laps.filter(l => l.athlete_id === a.id && !l.removed);
         const hasActivity = athleteLaps.length > 0 || a.status !== 'registered';
         return {
             ...a,
+            category: cat ? cat.name : null,
             category_name: cat ? cat.name : null,
+            category_id: a.category_id || null,
+            subcategory: sub ? sub.name : null,
+            subcategory_name: sub ? sub.name : null,
+            subcategory_id: a.subcategory_id || null,
+            print_start_time: a.print_start_time || a.saat || null,
+            saat: a.print_start_time || a.saat || null,
             has_activity: hasActivity,
             is_unknown: Boolean(a.is_unknown || a.first_name === 'Unknown' || (cat && cat.name === 'Unknown'))
         };
@@ -1656,6 +1919,10 @@ app.get('/api/athletes', requireActiveProject, (req, res) => {
 
     if (categoryId) {
         list = list.filter(a => a.category_id === categoryId);
+    }
+
+    if (subcategoryId) {
+        list = list.filter(a => a.subcategory_id === subcategoryId);
     }
 
     if (teamParam) {
@@ -1670,7 +1937,9 @@ app.get('/api/athletes', requireActiveProject, (req, res) => {
             const full = `${fn} ${ln}`;
             const lic = (a.license_number || '').toLowerCase();
             const team = (a.team || '').toLowerCase();
-            return bib.includes(search) || fn.includes(search) || ln.includes(search) || full.includes(search) || lic.includes(search) || team.includes(search);
+            const catName = (a.category_name || '').toLowerCase();
+            const subName = (a.subcategory_name || '').toLowerCase();
+            return bib.includes(search) || fn.includes(search) || ln.includes(search) || full.includes(search) || lic.includes(search) || team.includes(search) || catName.includes(search) || subName.includes(search);
         });
     }
 
@@ -1684,9 +1953,17 @@ app.get('/api/athlete/:bib_number', requireActiveProject, (req, res) => {
     if (!athlete) return res.status(404).json({ error: 'Sporcu bulunamadı' });
 
     const cat = data.categories.find(c => c.id === athlete.category_id);
+    const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === athlete.subcategory_id) : null;
     res.json({
         ...athlete,
-        category_name: cat ? cat.name : null
+        category: cat ? cat.name : null,
+        category_name: cat ? cat.name : null,
+        category_id: athlete.category_id || null,
+        subcategory: sub ? sub.name : null,
+        subcategory_name: sub ? sub.name : null,
+        subcategory_id: athlete.subcategory_id || null,
+        print_start_time: athlete.print_start_time || athlete.saat || null,
+        saat: athlete.print_start_time || athlete.saat || null
     });
 });
 
@@ -1704,9 +1981,11 @@ app.post('/api/athletes', requireActiveProject, (req, res) => {
         return res.status(400).json({ error: `${bib} numarası zaten kullanılıyor` });
     }
 
-    const chipId = (body.chip_id || '').trim() || null;
-    if (chipId && data.athletes.some(a => a.chip_id === chipId)) {
-        return res.status(400).json({ error: `'${chipId}' çip numarası zaten kullanılıyor` });
+    const normChipNumber = normalizeChipValue(body.chip_number);
+    const normChipId = normalizeChipValue(body.chip_id);
+
+    if (normChipId !== '-' && data.athletes.some(a => a.chip_id === normChipId)) {
+        return res.status(400).json({ error: `'${normChipId}' çip numarası zaten kullanılıyor` });
     }
 
     let catId = body.category_id ? Number(body.category_id) : null;
@@ -1714,18 +1993,30 @@ app.post('/api/athletes', requireActiveProject, (req, res) => {
         catId = data.categories.length > 0 ? data.categories[0].id : 1;
     }
 
+    const cat = data.categories.find(c => c.id === catId);
+    let subId = body.subcategory_id ? Number(body.subcategory_id) : null;
+    if (subId && cat && Array.isArray(cat.subcategories)) {
+        if (!cat.subcategories.some(s => s.id === subId)) {
+            subId = null;
+        }
+    } else {
+        subId = null;
+    }
+
     const athlete = {
         id: data.nextAthleteId++,
         bib_number: bib,
         first_name: fn,
         last_name: ln,
-        license_number: (body.license_number || '').trim() || null,
-        team: (body.team || '').trim() || null,
-        birth_year: body.birth_year ? Number(body.birth_year) : null,
-        chip_number: (body.chip_number || '').trim() || null,
-        chip_id: chipId,
-        athlete_start_time: (body.athlete_start_time || '').trim() || null,
+        license_number: parseAthleteStringField(body.license_number),
+        team: parseAthleteStringField(body.team),
+        birth_year: (body.birth_year && !isNaN(Number(body.birth_year)) && Number(body.birth_year) > 0) ? Number(body.birth_year) : null,
+        chip_number: normChipNumber,
+        chip_id: normChipId,
+        athlete_start_time: parseAthleteStringField(body.athlete_start_time),
+        print_start_time: parseAthleteStringField(body.print_start_time || body.saat),
         category_id: catId,
+        subcategory_id: subId,
         status: 'registered',
         notes: body.notes || ''
     };
@@ -1733,8 +2024,16 @@ app.post('/api/athletes', requireActiveProject, (req, res) => {
     data.athletes.push(athlete);
     saveProjectData(activeProjectName, data);
 
-    const cat = data.categories.find(c => c.id === athlete.category_id);
-    res.status(201).json({ ...athlete, category_name: cat ? cat.name : null });
+    const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === athlete.subcategory_id) : null;
+    res.status(201).json({
+        ...athlete,
+        category: cat ? cat.name : null,
+        category_name: cat ? cat.name : null,
+        category_id: catId,
+        subcategory: sub ? sub.name : null,
+        subcategory_name: sub ? sub.name : null,
+        subcategory_id: subId
+    });
 });
 
 app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
@@ -1753,27 +2052,34 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
         data.athletes[idx].bib_number = bib;
     }
     if (body.first_name !== undefined) {
-        const fn = String(body.first_name).trim();
+        const fn = parseAthleteStringField(body.first_name);
         if (!fn) return res.status(400).json({ error: 'Ad zorunludur' });
         data.athletes[idx].first_name = fn;
     }
     if (body.last_name !== undefined) {
-        const ln = String(body.last_name).trim();
+        const ln = parseAthleteStringField(body.last_name);
         if (!ln) return res.status(400).json({ error: 'Soyad zorunludur' });
         data.athletes[idx].last_name = ln;
     }
-    if (body.license_number !== undefined) data.athletes[idx].license_number = String(body.license_number).trim() || null;
-    if (body.team !== undefined) data.athletes[idx].team = String(body.team).trim() || null;
-    if (body.birth_year !== undefined) data.athletes[idx].birth_year = body.birth_year ? Number(body.birth_year) : null;
-    if (body.chip_number !== undefined) data.athletes[idx].chip_number = String(body.chip_number).trim() || null;
-    if (body.chip_id !== undefined) {
-        const chipId = String(body.chip_id).trim() || null;
-        if (chipId && data.athletes.some(a => a.chip_id === chipId && a.id !== athleteId)) {
-            return res.status(400).json({ error: `'${chipId}' çip numarası zaten kullanılıyor` });
-        }
-        data.athletes[idx].chip_id = chipId;
+    if (body.license_number !== undefined) data.athletes[idx].license_number = parseAthleteStringField(body.license_number);
+    if (body.team !== undefined) data.athletes[idx].team = parseAthleteStringField(body.team);
+    if (body.birth_year !== undefined) {
+        data.athletes[idx].birth_year = (body.birth_year && !isNaN(Number(body.birth_year)) && Number(body.birth_year) > 0) ? Number(body.birth_year) : null;
     }
-    if (body.athlete_start_time !== undefined) data.athletes[idx].athlete_start_time = String(body.athlete_start_time).trim() || null;
+    if (body.chip_number !== undefined) {
+        data.athletes[idx].chip_number = normalizeChipValue(body.chip_number);
+    }
+    if (body.chip_id !== undefined) {
+        const normChipId = normalizeChipValue(body.chip_id);
+        if (normChipId !== '-' && data.athletes.some(a => a.chip_id === normChipId && a.id !== athleteId)) {
+            return res.status(400).json({ error: `'${normChipId}' çip numarası zaten kullanılıyor` });
+        }
+        data.athletes[idx].chip_id = normChipId;
+    }
+    if (body.athlete_start_time !== undefined) data.athletes[idx].athlete_start_time = parseAthleteStringField(body.athlete_start_time);
+    if (body.print_start_time !== undefined || body.saat !== undefined) {
+        data.athletes[idx].print_start_time = parseAthleteStringField(body.print_start_time !== undefined ? body.print_start_time : body.saat);
+    }
     if (body.category_id !== undefined) {
         let catId = body.category_id ? Number(body.category_id) : null;
         if (!catId || !data.categories.some(c => c.id === catId)) {
@@ -1781,13 +2087,36 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
         }
         data.athletes[idx].category_id = catId;
     }
+    if (body.subcategory_id !== undefined) {
+        let subId = body.subcategory_id ? Number(body.subcategory_id) : null;
+        const currentCat = data.categories.find(c => c.id === data.athletes[idx].category_id);
+        if (subId && currentCat && Array.isArray(currentCat.subcategories)) {
+            if (!currentCat.subcategories.some(s => s.id === subId)) {
+                subId = null;
+            }
+        } else {
+            subId = null;
+        }
+        data.athletes[idx].subcategory_id = subId;
+    }
     if (body.notes !== undefined) data.athletes[idx].notes = body.notes;
 
     recalculateAthleteState(athleteId, data);
     saveProjectData(activeProjectName, data);
 
     const cat = data.categories.find(c => c.id === data.athletes[idx].category_id);
-    res.json({ ...data.athletes[idx], category_name: cat ? cat.name : null });
+    const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === data.athletes[idx].subcategory_id) : null;
+    res.json({
+        ...data.athletes[idx],
+        category: cat ? cat.name : null,
+        category_name: cat ? cat.name : null,
+        category_id: data.athletes[idx].category_id,
+        subcategory: sub ? sub.name : null,
+        subcategory_name: sub ? sub.name : null,
+        subcategory_id: data.athletes[idx].subcategory_id,
+        print_start_time: data.athletes[idx].print_start_time || data.athletes[idx].saat || null,
+        saat: data.athletes[idx].print_start_time || data.athletes[idx].saat || null
+    });
 });
 
 app.delete('/api/athletes/:id', requireActiveProject, (req, res) => {
@@ -1893,21 +2222,33 @@ function normalizeHeaderKey(h) {
         .replace(/^_|_$/g, '');
 
     const labelToKey = {
-        numara: 'bib_number', bib: 'bib_number', bib_number: 'bib_number', gogus_no: 'bib_number', gogus_numarasi: 'bib_number', sirt_no: 'bib_number', sirt_numarasi: 'bib_number', no: 'bib_number',
+        sira: 'order_num', sno: 'order_num', s_no: 'order_num', order: 'order_num', no: 'bib_number',
+        numara: 'bib_number', bib: 'bib_number', bib_number: 'bib_number', gogus_no: 'bib_number', gogus_numarasi: 'bib_number', sirt_no: 'bib_number', sirt_numarasi: 'bib_number',
         ad: 'first_name', isim: 'first_name', first_name: 'first_name', name: 'first_name', firstname: 'first_name', adi: 'first_name',
         soyad: 'last_name', soyisim: 'last_name', last_name: 'last_name', surname: 'last_name', lastname: 'last_name', soyadi: 'last_name',
         lisans_no: 'license_number', lisans: 'license_number', license_number: 'license_number', license: 'license_number', uci_id: 'license_number', lisans_numarasi: 'license_number',
         takim: 'team', kulup: 'team', team: 'team', club: 'team', takimi: 'team', kulubu: 'team',
         dogum_yili: 'birth_year', birth_year: 'birth_year', year: 'birth_year', yil: 'birth_year', d_yili: 'birth_year', dogum: 'birth_year',
-        kategori: 'category', category: 'category', kategori_adi: 'category', category_name: 'category',
+        kategori: 'category', category: 'category', kategori_adi: 'category', category_name: 'category', ana_kategori: 'category', main_category: 'category', ana_kategori_adi: 'category',
+        alt_kategori: 'subcategory', subcategory: 'subcategory', altkategori: 'subcategory', sub_kategori: 'subcategory', alt_kategori_adi: 'subcategory', sub_category: 'subcategory', subcat: 'subcategory', alt_kat: 'subcategory', altkat: 'subcategory', alt_kategorisi: 'subcategory', sub_categories: 'subcategory', subcategories: 'subcategory',
         cip_no: 'chip_number', chip_number: 'chip_number', chip_no: 'chip_number', cip: 'chip_number', chip: 'chip_number', cip_numarasi: 'chip_number',
-        cip_id: 'chip_id', chip_id: 'chip_id', transponder: 'chip_id', transponder_id: 'chip_id',
+        cip_id: 'chip_id', chip_id: 'chip_id', transponder: 'chip_id', transponder_id: 'chip_id', tag_id: 'chip_id', tag: 'chip_id',
         cikis_saati: 'athlete_start_time', cikis: 'athlete_start_time', cikis_zamani: 'athlete_start_time', cikis_saat: 'athlete_start_time',
         start_time: 'athlete_start_time', baslangic_saati: 'athlete_start_time', baslangic: 'athlete_start_time',
-        athlete_start_time: 'athlete_start_time', start: 'athlete_start_time', start_saati: 'athlete_start_time'
+        athlete_start_time: 'athlete_start_time', start_saati: 'athlete_start_time',
+        saat: 'print_start_time', print_saat: 'print_start_time', start_saat: 'print_start_time', gorunum_saati: 'print_start_time', print_start_time: 'print_start_time', liste_saati: 'print_start_time'
     };
 
     return labelToKey[raw] || raw;
+}
+
+function cleanCategoryValue(val) {
+    if (val === null || val === undefined) return '';
+    const s = String(val).trim();
+    if (!s || s === '-' || s === '--' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'yok' || s.toLowerCase() === 'none') {
+        return '';
+    }
+    return s;
 }
 
 app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'), (req, res) => {
@@ -1941,9 +2282,11 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
 
         const headers = rows[0].map(h => normalizeHeaderKey(h));
 
-        // Step 1: Scan for missing categories in the Excel file
+        // Step 1: Scan for missing categories and missing subcategories
         const missingCategoryNames = [];
         const missingCategorySet = new Set();
+        const missingSubcategories = [];
+        const missingSubcategorySet = new Set();
 
         for (let i = 1; i < rows.length; i++) {
             const row = rows[i];
@@ -1957,10 +2300,12 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             const fn = String(record.first_name || '').trim();
             if (!bib && !fn) continue;
 
-            const rawCat = record.category != null ? String(record.category).trim() : '';
+            const rawCat = cleanCategoryValue(record.category);
+            const rawSub = cleanCategoryValue(record.subcategory);
+
             if (rawCat) {
-                const existing = data.categories.find(c => (c.name || '').trim().toLowerCase() === rawCat.toLowerCase());
-                if (!existing) {
+                const existingCat = data.categories.find(c => (c.name || '').trim().toLowerCase() === rawCat.toLowerCase());
+                if (!existingCat) {
                     const norm = rawCat.toLowerCase();
                     if (!missingCategorySet.has(norm)) {
                         missingCategorySet.add(norm);
@@ -1968,20 +2313,42 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     }
                 }
             }
+
+            if (rawSub) {
+                const parentCatName = rawCat || (data.categories[0] ? data.categories[0].name : 'Genel');
+                const existingCat = data.categories.find(c => (c.name || '').trim().toLowerCase() === parentCatName.toLowerCase());
+                const subExistsInCat = existingCat && Array.isArray(existingCat.subcategories) &&
+                    existingCat.subcategories.some(s => (s.name || '').trim().toLowerCase() === rawSub.toLowerCase());
+
+                if (!subExistsInCat) {
+                    const subKey = `${parentCatName.toLowerCase()}|||${rawSub.toLowerCase()}`;
+                    if (!missingSubcategorySet.has(subKey)) {
+                        missingSubcategorySet.add(subKey);
+                        missingSubcategories.push({
+                            category: parentCatName,
+                            subcategory: rawSub
+                        });
+                    }
+                }
+            }
         }
 
-        // If there are missing categories and the user has not confirmed creation, prompt the user
-        if (missingCategoryNames.length > 0 && !createMissing) {
+        // If there are missing categories or subcategories and the user has not confirmed creation, prompt the user
+        if ((missingCategoryNames.length > 0 || missingSubcategories.length > 0) && !createMissing) {
             return res.json({
                 requiresCategoryCreation: true,
                 missingCategories: missingCategoryNames,
+                missingSubcategories: missingSubcategories,
                 totalRows: rows.length - 1
             });
         }
 
-        // Step 2: If confirmed, create the missing categories under the active race
+        // Step 2: If confirmed, create the missing categories & subcategories under the active race
         const createdCategories = [];
-        if (missingCategoryNames.length > 0 && createMissing) {
+        const createdSubcategories = [];
+        if (!data.nextSubcategoryId) data.nextSubcategoryId = 1;
+
+        if (createMissing) {
             for (const catName of missingCategoryNames) {
                 if (data.categories.some(c => (c.name || '').trim().toLowerCase() === catName.toLowerCase())) {
                     continue;
@@ -2000,10 +2367,56 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     lap_distance_km: isLap ? 1.0 : null,
                     first_lap_different: false,
                     first_lap_distance_km: null,
-                    total_distance_km: 1.0
+                    total_distance_km: 1.0,
+                    subcategories: []
                 };
                 data.categories.push(newCat);
                 createdCategories.push(catName);
+            }
+
+            for (const subItem of missingSubcategories) {
+                let parentCat = data.categories.find(c => (c.name || '').trim().toLowerCase() === subItem.category.toLowerCase());
+                if (!parentCat) {
+                    // Create parent category if needed
+                    const assignedColor = getNextCategoryColor(data.categories);
+                    parentCat = {
+                        id: data.nextCategoryId++,
+                        name: subItem.category,
+                        sort_order: data.categories.length,
+                        number_of_laps: isLap ? 1 : null,
+                        laps: 1,
+                        start_time: null,
+                        start_interval: 0,
+                        color: assignedColor,
+                        notes: '',
+                        lap_distance_km: isLap ? 1.0 : null,
+                        first_lap_different: false,
+                        first_lap_distance_km: null,
+                        total_distance_km: 1.0,
+                        subcategories: []
+                    };
+                    data.categories.push(parentCat);
+                    createdCategories.push(subItem.category);
+                }
+
+                if (!Array.isArray(parentCat.subcategories)) {
+                    parentCat.subcategories = [];
+                }
+
+                if (!parentCat.subcategories.some(s => (s.name || '').trim().toLowerCase() === subItem.subcategory.toLowerCase())) {
+                    const newSub = {
+                        id: data.nextSubcategoryId++,
+                        name: subItem.subcategory,
+                        sort_order: parentCat.subcategories.length
+                    };
+                    parentCat.subcategories.push(newSub);
+                    createdSubcategories.push(`${subItem.category} → ${subItem.subcategory}`);
+                }
+            }
+
+            if (createdSubcategories.length > 0 || missingSubcategories.length > 0) {
+                config.has_subcategories = true;
+                saveProjectConfig(activeProjectName, config);
             }
         }
 
@@ -2011,6 +2424,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
         let imported = 0;
         let updated = 0;
         const errors = [];
+        let hasAnySubcategoryAssigned = false;
 
         for (let i = 1; i < rows.length; i++) {
             const row = rows[i];
@@ -2023,28 +2437,40 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             const bib = Number(record.bib_number);
             const fn = String(record.first_name || '').trim();
             const ln = String(record.last_name || '').trim();
-            const rawCat = record.category != null ? String(record.category).trim() : '';
+            const rawCat = cleanCategoryValue(record.category);
+            const rawSub = cleanCategoryValue(record.subcategory);
 
             if (!bib && !fn) continue;
 
             if (isNaN(bib) || bib <= 0 || !Number.isInteger(bib)) {
-                errors.push(`Satır ${i + 1}: Sırt numarası pozitif bir tam sayı olmalıdır (${record.bib_number})`);
+                errors.push(`Satır ${i + 1}: Numara pozitif bir tam sayı olmalıdır (${record.bib_number})`);
                 continue;
             }
 
             let categoryId = null;
+            let parentCatObj = null;
             if (rawCat) {
-                const cat = data.categories.find(c => (c.name || '').trim().toLowerCase() === rawCat.toLowerCase());
-                if (!cat) {
+                parentCatObj = data.categories.find(c => (c.name || '').trim().toLowerCase() === rawCat.toLowerCase());
+                if (!parentCatObj) {
                     errors.push(`Satır ${i + 1}: '${rawCat}' kategorisi bulunamadı`);
                     continue;
                 }
-                categoryId = cat.id;
+                categoryId = parentCatObj.id;
             } else {
-                categoryId = data.categories.length > 0 ? data.categories[0].id : 1;
+                parentCatObj = data.categories.length > 0 ? data.categories[0] : null;
+                categoryId = parentCatObj ? parentCatObj.id : 1;
             }
 
-            // Parse Çıkış Saati
+            let subcategoryId = null;
+            if (rawSub && parentCatObj && Array.isArray(parentCatObj.subcategories)) {
+                const subObj = parentCatObj.subcategories.find(s => (s.name || '').trim().toLowerCase() === rawSub.toLowerCase());
+                if (subObj) {
+                    subcategoryId = subObj.id;
+                    hasAnySubcategoryAssigned = true;
+                }
+            }
+
+            // Parse Çıkış Saati (athlete_start_time)
             let startTimeParsed = null;
             if (record.athlete_start_time !== undefined) {
                 const parsed = parseAthleteStartTimeInput(record.athlete_start_time);
@@ -2055,18 +2481,29 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                 }
             }
 
+            // Parse Saat (print_start_time)
+            let printStartTimeParsed = null;
+            if (record.print_start_time !== undefined) {
+                printStartTimeParsed = parseAthleteStringField(record.print_start_time);
+            }
+
             const existingAthlete = data.athletes.find(a => a.bib_number === bib);
             if (existingAthlete) {
                 if (fn) existingAthlete.first_name = fn;
                 if (ln) existingAthlete.last_name = ln;
-                if (record.license_number !== undefined) existingAthlete.license_number = record.license_number ? String(record.license_number).trim() : null;
-                if (record.team !== undefined) existingAthlete.team = record.team ? String(record.team).trim() : null;
-                if (record.birth_year !== undefined) existingAthlete.birth_year = record.birth_year ? Number(record.birth_year) : null;
-                if (record.chip_number !== undefined) existingAthlete.chip_number = record.chip_number ? String(record.chip_number).trim() : null;
-                if (record.chip_id !== undefined) existingAthlete.chip_id = record.chip_id ? String(record.chip_id).trim() : null;
+                if (record.license_number !== undefined) existingAthlete.license_number = parseAthleteStringField(record.license_number);
+                if (record.team !== undefined) existingAthlete.team = parseAthleteStringField(record.team);
+                if (record.birth_year !== undefined) existingAthlete.birth_year = (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null;
+                if (record.chip_number !== undefined) existingAthlete.chip_number = normalizeChipValue(record.chip_number);
+                if (record.chip_id !== undefined) existingAthlete.chip_id = normalizeChipValue(record.chip_id);
                 if (categoryId) existingAthlete.category_id = categoryId;
+                if (subcategoryId !== null || rawSub === '' || record.subcategory !== undefined) existingAthlete.subcategory_id = subcategoryId;
                 if (startTimeParsed !== null || record.athlete_start_time !== undefined) {
                     existingAthlete.athlete_start_time = startTimeParsed;
+                }
+                if (printStartTimeParsed !== null || record.print_start_time !== undefined) {
+                    existingAthlete.print_start_time = printStartTimeParsed;
+                    existingAthlete.saat = printStartTimeParsed;
                 }
 
                 recalculateAthleteState(existingAthlete.id, data);
@@ -2077,13 +2514,16 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     bib_number: bib,
                     first_name: fn,
                     last_name: ln,
-                    license_number: record.license_number ? String(record.license_number).trim() : null,
-                    team: record.team ? String(record.team).trim() : null,
-                    birth_year: record.birth_year ? Number(record.birth_year) : null,
+                    license_number: parseAthleteStringField(record.license_number),
+                    team: parseAthleteStringField(record.team),
+                    birth_year: (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null,
                     athlete_start_time: startTimeParsed,
-                    chip_number: record.chip_number ? String(record.chip_number).trim() : null,
-                    chip_id: record.chip_id ? String(record.chip_id).trim() : null,
+                    print_start_time: printStartTimeParsed,
+                    saat: printStartTimeParsed,
+                    chip_number: normalizeChipValue(record.chip_number),
+                    chip_id: normalizeChipValue(record.chip_id),
                     category_id: categoryId,
+                    subcategory_id: subcategoryId,
                     status: 'registered',
                     notes: ''
                 };
@@ -2093,13 +2533,19 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             }
         }
 
+        if (hasAnySubcategoryAssigned && !config.has_subcategories) {
+            config.has_subcategories = true;
+            saveProjectConfig(activeProjectName, config);
+        }
+
         saveProjectData(activeProjectName, data);
         res.json({
             success: true,
             imported,
             updated,
             errors,
-            createdCategories
+            createdCategories,
+            createdSubcategories
         });
     } catch (e) {
         res.status(400).json({ error: 'Dosya okunamadı - geçerli bir .xlsx dosyası mı?' });
@@ -2107,24 +2553,71 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
 });
 
 app.get('/api/athletes/import-template', requireActiveProject, (req, res) => {
-    const ws = XLSX.utils.aoa_to_sheet([
-        ['Sırt No', 'Ad', 'Soyad', 'Kategori', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Çıkış Saati'],
-        [101, 'Ahmet', 'Yılmaz', 'Genel', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', '10:00:00'],
-        [102, 'Mehmet', 'Demir', 'Genel', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', '10:01:30'],
-        [103, 'Ali', 'Kaya', 'Genel', 'LIC-1003', 'Örnek Takım', 1998, 'CN-103', 'CHIP-1003', '10:03:00']
-    ]);
-    ws['!cols'] = [
-        { wch: 10 },
-        { wch: 15 },
-        { wch: 15 },
-        { wch: 15 },
-        { wch: 14 },
-        { wch: 16 },
-        { wch: 12 },
-        { wch: 12 },
-        { wch: 14 },
-        { wch: 14 }
-    ];
+    const config = loadProjectConfig(activeProjectName);
+    const isTT = isTimeTrialRace(config);
+    const hasSubcats = Boolean(config?.has_subcategories);
+
+    let headers = [];
+    let sampleRows = [];
+    let colWidths = [];
+
+    if (hasSubcats && isTT) {
+        // CASE 1: Subcategory ON + Time Trial
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori', 'Çıkış Saati', 'Saat'];
+        sampleRows = [
+            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23', '10:00:00', '10:00'],
+            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', 'Elite', '10:01:30', '10:01'],
+            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39', '10:03:00', '10:03']
+        ];
+        colWidths = [
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
+            { wch: 16 }, { wch: 14 }, { wch: 10 }
+        ];
+    } else if (hasSubcats && !isTT) {
+        // CASE 2: Subcategory ON + Normal Race
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori'];
+        sampleRows = [
+            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23'],
+            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', 'Elite'],
+            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39']
+        ];
+        colWidths = [
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
+            { wch: 16 }
+        ];
+    } else if (!hasSubcats && isTT) {
+        // CASE 3: Subcategory OFF + Time Trial
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Çıkış Saati', 'Saat'];
+        sampleRows = [
+            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', '10:00:00', '10:00'],
+            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', '10:01:30', '10:01'],
+            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '10:03:00', '10:03']
+        ];
+        colWidths = [
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
+            { wch: 14 }, { wch: 10 }
+        ];
+    } else {
+        // CASE 4: Subcategory OFF + Normal Race
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori'];
+        sampleRows = [
+            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek'],
+            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek'],
+            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek']
+        ];
+        colWidths = [
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 }
+        ];
+    }
+
+    const dataMatrix = [headers, ...sampleRows];
+    const ws = XLSX.utils.aoa_to_sheet(dataMatrix);
+    ws['!cols'] = colWidths;
+
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Sporcular');
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
@@ -2269,7 +2762,16 @@ app.all('/api/athletes/export', requireActiveProject, (req, res) => {
         }
     }
 
-    const tableHeaders = ['Sırt No', 'Ad', 'Soyad', 'Lisans No', 'Takım', 'Doğum Yılı', 'Kategori', 'Çip ID'];
+    const hasSubcats = Boolean(config?.has_subcategories);
+    const isTT = isTimeTrialRace(config);
+
+    const tableHeaders = ['Sırt No', 'Ad', 'Soyad', 'Lisans No', 'Takım', 'Doğum Yılı', 'Kategori'];
+    if (hasSubcats) tableHeaders.push('Alt Kategori');
+    tableHeaders.push('Çip ID');
+    if (isTT) {
+        tableHeaders.push('Çıkış Saati');
+        tableHeaders.push('Saat');
+    }
 
     const rows = [
         titleRow1,
@@ -2282,37 +2784,34 @@ app.all('/api/athletes/export', requireActiveProject, (req, res) => {
 
     athletes.forEach(a => {
         const cat = data.categories.find(c => c.id === a.category_id);
-        rows.push([
-            a.bib_number,
-            a.first_name,
-            a.last_name,
-            a.license_number || '',
-            a.team || '',
-            a.birth_year || '',
-            cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel'),
-            a.chip_id || ''
-        ]);
+        const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === a.subcategory_id) : null;
+        const rowVals = [
+            displayExportValue(a.bib_number),
+            displayExportValue(a.first_name),
+            displayExportValue(a.last_name),
+            displayExportValue(a.license_number),
+            displayExportValue(a.team),
+            displayExportValue(a.birth_year),
+            cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel')
+        ];
+        if (hasSubcats) {
+            rowVals.push(sub ? sub.name : '-');
+        }
+        rowVals.push(displayExportValue(a.chip_id));
+        if (isTT) {
+            rowVals.push(displayExportValue(a.athlete_start_time));
+            rowVals.push(displayExportValue(a.print_start_time || a.saat));
+        }
+        rows.push(rowVals);
     });
 
     const ws = XLSX.utils.aoa_to_sheet(rows);
     ws['!cols'] = tableHeaders.map((header, colIdx) => {
         let maxLen = header.length;
-        athletes.forEach(a => {
-            const cat = data.categories.find(c => c.id === a.category_id);
-            const rowVals = [
-                String(a.bib_number || ''),
-                String(a.first_name || ''),
-                String(a.last_name || ''),
-                String(a.license_number || ''),
-                String(a.team || ''),
-                String(a.birth_year || ''),
-                String(cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel')),
-                String(a.chip_id || '')
-            ];
-            if (rowVals[colIdx] && rowVals[colIdx].length > maxLen) {
-                maxLen = rowVals[colIdx].length;
-            }
-        });
+        for (let r = 5; r < rows.length; r++) {
+            const v = String(rows[r][colIdx] || '');
+            if (v.length > maxLen) maxLen = v.length;
+        }
         return { wch: Math.max(12, maxLen + 3) };
     });
     ws['!pageSetup'] = { orientation: 'portrait' };
@@ -2683,35 +3182,129 @@ function recalculateAthleteState(athleteId, data) {
         }
     });
 
-    if (isTT) {
-        if (!['dns', 'dnf', 'dq', 'otl'].includes(athlete.status)) {
-            if (activeLaps.length >= 1) {
-                athlete.status = 'finished';
-            } else {
-                const clockState = loadClockState(activeProjectName);
-                const startTime = getAthleteStartTime(athlete);
-                if (isAthleteStartedTimeTrial(startTime, clockState)) {
-                    athlete.status = 'started';
-                } else {
-                    athlete.status = 'registered';
-                }
-            }
-        }
-    } else {
-        const isLap = cfg ? (cfg.is_lap_race !== false) : true;
-        const requiredLaps = isLap ? (cat ? (cat.laps || 1) : 1) : 1;
+    const authStatus = getAthleteAuthoritativeStatus(athlete, data);
+    athlete.status = authStatus.status;
+}
 
-        if (athlete.status === 'registered' || athlete.status === 'finished') {
-            if (activeLaps.length >= requiredLaps) {
-                athlete.status = 'finished';
+function clearAllTimingAndLaps(projectName) {
+    if (!projectName) throw new Error('Açık bir yarış projesi bulunamadı');
+    const data = loadProjectData(projectName);
+    const cfg = loadProjectConfig(projectName) || {};
+    const isTT = isTimeTrialRace(cfg);
+    const clk = loadClockState(projectName);
+
+    // 1. Remove all timing and lap records
+    data.laps = [];
+    data.nextLapId = 1;
+
+    // 2. Recalculate each athlete's status
+    // Master data (id, bib, names, licenses, team, category_id, birth_year, Çıkış Saati) remains completely untouched
+    // Special statuses (DQ, DNF, DNS, OTL) are preserved
+    data.athletes.forEach(athlete => {
+        const rawStatus = String(athlete.status || 'registered').toLowerCase();
+        if (['dq', 'dnf', 'dns', 'otl'].includes(rawStatus)) {
+            if (rawStatus === 'otl' && athlete.original_data) {
+                athlete.original_data.laps_completed = 0;
+                athlete.original_data.raw_time = '-';
+                athlete.original_data.corrected_time = '-';
+                athlete.original_data.last_lap_time = '-';
+                athlete.original_data.adjusted_seconds = null;
+                athlete.original_data.adjusted_time = '-';
+                athlete.original_data.gap = '-';
+            }
+            return;
+        }
+
+        if (isTT) {
+            const startTimeStr = getAthleteStartTime(athlete);
+            if (startTimeStr && isAthleteStartedTimeTrial(startTimeStr, clk)) {
+                athlete.status = 'started';
+            } else {
+                athlete.status = 'registered';
+            }
+        } else {
+            if (clk && clk.running) {
+                athlete.status = 'active';
             } else {
                 athlete.status = 'registered';
             }
         }
-    }
+    });
+
+    saveProjectData(projectName, data);
+    return data;
 }
 
+function clearAllAthleteStatuses(projectName) {
+    if (!projectName) throw new Error('Açık bir yarış projesi bulunamadı');
+    const data = loadProjectData(projectName);
+    const cfg = loadProjectConfig(projectName) || {};
+    const clk = loadClockState(projectName);
+
+    // Remove DNS, DNF, DQ, OTL from all athletes in the current race
+    // Timing data, lap records, exit times, and athlete registrations are preserved
+    data.athletes.forEach(athlete => {
+        const rawStatus = String(athlete.status || 'registered').toLowerCase();
+        if (['dq', 'dnf', 'dns', 'otl'].includes(rawStatus) || athlete.original_status || athlete.original_data || athlete.otl_timestamp) {
+            delete athlete.original_status;
+            delete athlete.original_data;
+            delete athlete.otl_timestamp;
+            athlete.status = 'registered';
+        }
+        recalculateAthleteState(athlete.id, data);
+        const authStatus = getAthleteAuthoritativeStatus(athlete, data, clk);
+        athlete.status = authStatus.status;
+    });
+
+    saveProjectData(projectName, data);
+    return data;
+}
+
+app.post('/api/timing/clear-all', requireActiveProject, (req, res) => {
+    try {
+        clearAllTimingAndLaps(activeProjectName);
+        res.json({ success: true, message: 'Tüm zaman ve tur kayıtları silindi' });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Zaman ve tur kayıtları silinemedi' });
+    }
+});
+
+app.post('/api/athletes/clear-statuses', requireActiveProject, (req, res) => {
+    try {
+        clearAllAthleteStatuses(activeProjectName);
+        res.json({ success: true, message: 'Tüm sporcuların DNS, DNF, DQ ve OTL durumları silindi' });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Durumlar silinemedi' });
+    }
+});
+
+app.post('/api/athlete/status/clear-all', requireActiveProject, (req, res) => {
+    try {
+        clearAllAthleteStatuses(activeProjectName);
+        res.json({ success: true, message: 'Tüm sporcuların DNS, DNF, DQ ve OTL durumları silindi' });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Durumlar silinemedi' });
+    }
+});
+
+app.delete('/api/laps/all', requireActiveProject, (req, res) => {
+    try {
+        clearAllTimingAndLaps(activeProjectName);
+        res.json({ success: true, message: 'Tüm zaman ve tur kayıtları silindi' });
+    } catch (err) {
+        res.status(500).json({ error: err.message || 'Zaman ve tur kayıtları silinemedi' });
+    }
+});
+
 app.delete('/api/laps/:lap_id', requireActiveProject, (req, res) => {
+    if (req.params.lap_id === 'all') {
+        try {
+            clearAllTimingAndLaps(activeProjectName);
+            return res.json({ success: true, message: 'Tüm zaman ve tur kayıtları silindi' });
+        } catch (err) {
+            return res.status(500).json({ error: err.message || 'Zaman ve tur kayıtları silinemedi' });
+        }
+    }
     const lapId = Number(req.params.lap_id);
     const data = loadProjectData(activeProjectName);
     const lap = data.laps.find(l => l.id === lapId);
@@ -2799,32 +3392,13 @@ app.put('/api/athlete/:bib_number/status', requireActiveProject, (req, res) => {
             athlete.status = 'otl';
         }
     } else if (status === 'registered') {
-        if (athlete.status === 'otl') {
-            const restoredStatus = athlete.original_status || 'registered';
-            const cat = data.categories.find(c => c.id === athlete.category_id);
-            const reqLaps = cat ? (cat.number_of_laps || cat.laps || 1) : 1;
-            const activeLaps = data.laps.filter(l => l.athlete_id === athlete.id && !l.removed);
-
-            if (restoredStatus === 'finished' || activeLaps.length >= reqLaps) {
-                athlete.status = 'finished';
-            } else {
-                athlete.status = restoredStatus;
-            }
-
-            delete athlete.original_status;
-            delete athlete.original_data;
-            delete athlete.otl_timestamp;
-        } else {
-            const cat = data.categories.find(c => c.id === athlete.category_id);
-            const reqLaps = cat ? (cat.number_of_laps || cat.laps || 1) : 1;
-            const activeLaps = data.laps.filter(l => l.athlete_id === athlete.id && !l.removed);
-
-            if (activeLaps.length >= reqLaps) {
-                athlete.status = 'finished';
-            } else {
-                athlete.status = 'registered';
-            }
-        }
+        delete athlete.original_status;
+        delete athlete.original_data;
+        delete athlete.otl_timestamp;
+        athlete.status = 'registered';
+        recalculateAthleteState(athlete.id, data);
+        const authStatus = getAthleteAuthoritativeStatus(athlete, data);
+        athlete.status = authStatus.status;
     } else {
         athlete.status = status;
     }
@@ -2930,21 +3504,30 @@ function computeAthleteCurrentState(data) {
     const entries = data.athletes.map(athlete => {
         const cat = data.categories.find(c => c.id === athlete.category_id);
         const categoryName = cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel');
+        const sub = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories.find(s => s.id === athlete.subcategory_id) : null;
+        const subcategoryName = sub ? sub.name : null;
         const athleteStartTime = getAthleteStartTime(athlete);
+        const printStartTime = athlete.print_start_time || athlete.saat || '-';
 
-        let categoryTotalDistance = cat ? (cat.total_distance_km || 0) : 0;
-        let categoryLapDistance = cat ? (cat.lap_distance_km || 0) : 0;
-        let categoryFirstLapDiff = cat ? Boolean(cat.first_lap_different) : false;
-        let categoryFirstLapDist = cat ? (cat.first_lap_distance_km || 0) : 0;
-        let categoryNumLaps = cat ? (cat.number_of_laps || cat.laps || 1) : 1;
-
-        if (!categoryTotalDistance || categoryTotalDistance <= 0) {
-            if (categoryLapDistance > 0) {
-                categoryTotalDistance = (categoryFirstLapDiff && categoryFirstLapDist > 0)
-                    ? (categoryFirstLapDist + Math.max(0, categoryNumLaps - 1) * categoryLapDistance)
-                    : (categoryNumLaps * categoryLapDistance);
-            }
+        let categoryTotalDistance = 0;
+        if (sub && sub.total_distance_km !== undefined && sub.total_distance_km !== null && parseFloat(sub.total_distance_km) > 0) {
+            categoryTotalDistance = parseFloat(sub.total_distance_km);
+        } else if (sub && sub.distance_km !== undefined && sub.distance_km !== null && parseFloat(sub.distance_km) > 0) {
+            categoryTotalDistance = parseFloat(sub.distance_km);
+        } else if (cat && cat.total_distance_km !== undefined && cat.total_distance_km !== null && parseFloat(cat.total_distance_km) > 0) {
+            categoryTotalDistance = parseFloat(cat.total_distance_km);
+        } else if (cat && cat.distance_km !== undefined && cat.distance_km !== null && parseFloat(cat.distance_km) > 0) {
+            categoryTotalDistance = parseFloat(cat.distance_km);
+        } else if (cfg?.total_distance_km !== undefined && cfg?.total_distance_km !== null && parseFloat(cfg.total_distance_km) > 0) {
+            categoryTotalDistance = parseFloat(cfg.total_distance_km);
+        } else if (cfg?.race_distance_km !== undefined && cfg?.race_distance_km !== null && parseFloat(cfg.race_distance_km) > 0) {
+            categoryTotalDistance = parseFloat(cfg.race_distance_km);
         }
+
+        let categoryLapDistance = cat ? (parseFloat(cat.lap_distance_km || 0)) : 0;
+        let categoryFirstLapDiff = cat ? Boolean(cat.first_lap_different) : false;
+        let categoryFirstLapDist = cat ? (parseFloat(cat.first_lap_distance_km || 0)) : 0;
+        let categoryNumLaps = cat ? (parseInt(cat.number_of_laps || cat.laps, 10) || 1) : 1;
 
         const athleteLaps = data.laps
             .filter(l => l.athlete_id === athlete.id && !l.removed)
@@ -2961,7 +3544,7 @@ function computeAthleteCurrentState(data) {
         let latestLapId = null;
 
         if (isTT) {
-            if (athlete.status === 'finished' || athleteLaps.length >= 1) {
+            if (athleteLaps.length >= 1) {
                 const finishLap = athleteLaps[athleteLaps.length - 1];
                 lapsCompleted = 1;
                 rawTime = finishLap ? finishLap.raw_time : null;
@@ -2976,17 +3559,13 @@ function computeAthleteCurrentState(data) {
                     }
                 }
             } else {
-                const clockState = loadClockState(activeProjectName);
-                const isStarted = isAthleteStartedTimeTrial(athleteStartTime, clockState);
-                if (!['dns', 'dnf', 'dq', 'otl'].includes(athlete.status)) {
-                    athlete.status = isStarted ? 'started' : 'registered';
-                }
                 rawTime = '-';
                 adjustedSeconds = null;
                 adjustedTime = '-';
                 correctedTime = '-';
                 lastLapTime = '-';
                 lapsCompleted = 0;
+                latestLapId = null;
             }
         } else {
             if (athleteLaps.length > 0) {
@@ -3008,8 +3587,19 @@ function computeAthleteCurrentState(data) {
                 } else {
                     lastLapTime = formatRaceTime(correctedSeconds, isTT);
                 }
+            } else {
+                rawTime = '-';
+                adjustedSeconds = null;
+                adjustedTime = '-';
+                correctedTime = '-';
+                lastLapTime = '-';
+                lapsCompleted = 0;
+                latestLapId = null;
             }
         }
+
+        const authStatus = getAthleteAuthoritativeStatus(athlete, data);
+        athlete.status = authStatus.status;
 
         let completedDistance = 0;
         if (isLapRace) {
@@ -3020,10 +3610,12 @@ function computeAthleteCurrentState(data) {
                     completedDistance = categoryFirstLapDist + Math.max(0, lapsCompleted - 1) * categoryLapDistance;
                 } else if (categoryLapDistance > 0) {
                     completedDistance = lapsCompleted * categoryLapDistance;
+                } else if (categoryTotalDistance > 0 && categoryNumLaps > 0) {
+                    completedDistance = lapsCompleted * (categoryTotalDistance / categoryNumLaps);
                 }
             }
         } else {
-            if ((athlete.status === 'finished' || adjustedSeconds > 0) && categoryTotalDistance > 0) {
+            if (categoryTotalDistance > 0) {
                 completedDistance = categoryTotalDistance;
             }
         }
@@ -3031,12 +3623,14 @@ function computeAthleteCurrentState(data) {
         let avgSpeedKmh = null;
         let avgSpeedStr = '-';
         let avgSpeedVal = '';
-        if (athlete.status === 'finished' && adjustedSeconds && adjustedSeconds > 0) {
-            let distToUse = completedDistance > 0 ? completedDistance : categoryTotalDistance;
-            if (distToUse > 0) {
-                avgSpeedKmh = parseFloat((distToUse / (adjustedSeconds / 3600)).toFixed(2));
+
+        const isNonFinisherStatus = ['dnf', 'dns', 'dq', 'otl', 'not_started'].includes(String(athlete.status || '').toLowerCase());
+
+        if (!isNonFinisherStatus && adjustedSeconds && adjustedSeconds > 0 && completedDistance > 0) {
+            avgSpeedKmh = TimeService.calculateAverageSpeedKmh(completedDistance, adjustedSeconds);
+            if (avgSpeedKmh !== null) {
                 avgSpeedStr = `${avgSpeedKmh.toFixed(2)} km/h`;
-                avgSpeedVal = avgSpeedKmh.toFixed(2);
+                avgSpeedVal = `${avgSpeedKmh.toFixed(2)} km/h`;
             }
         }
 
@@ -3050,8 +3644,12 @@ function computeAthleteCurrentState(data) {
             team: athlete.team,
             birth_year: athlete.birth_year,
             athlete_start_time: athleteStartTime || '-',
+            print_start_time: printStartTime,
+            saat: printStartTime,
             category_id: athlete.category_id,
             category_name: categoryName,
+            subcategory_id: athlete.subcategory_id || null,
+            subcategory_name: subcategoryName,
             category_total_distance_km: categoryTotalDistance ? parseFloat(categoryTotalDistance.toFixed(2)) : null,
             completed_distance_km: completedDistance ? parseFloat(completedDistance.toFixed(2)) : 0,
             avg_speed_kmh: avgSpeedKmh,
@@ -3076,6 +3674,7 @@ function computeAthleteCurrentState(data) {
 
 function attachCategoryRanks(data, entries) {
     const cfg = (data && data.config) ? data.config : (activeProjectName ? loadProjectConfig(activeProjectName) : null);
+    const raceType = getRaceType(cfg);
     const isTT = isTimeTrialRace(cfg);
     const tierPosLabel = { 1: '-', 2: 'OTL', 3: 'DNF', 4: 'DNS', 5: 'DQ' };
     const byCategory = {};
@@ -3090,8 +3689,8 @@ function attachCategoryRanks(data, entries) {
         const catGroup = byCategory[catName];
 
         const sorted = [...catGroup].sort((a, b) => {
-            const tierA = tierOf(a);
-            const tierB = tierOf(b);
+            const tierA = tierOf(a, raceType);
+            const tierB = tierOf(b, raceType);
             if (tierA !== tierB) return tierA - tierB;
             if (tierA === 0) {
                 if (isTT) {
@@ -3120,7 +3719,7 @@ function attachCategoryRanks(data, entries) {
 
         let classifiedCounter = 0;
         sorted.forEach(entry => {
-            const t = tierOf(entry);
+            const t = tierOf(entry, raceType);
             if (t === 0) {
                 if (isTT) {
                     if (entry.status === 'finished' && entry.adjusted_seconds != null) {
@@ -3255,6 +3854,36 @@ function rankGroup(entries, cfg = null) {
     return ordered;
 }
 
+function calculateCategoryGap(entry, leader, raceType = 'turlu', cfg = null) {
+    if (!entry) return '-';
+    const t = tierOf(entry, raceType);
+    if (t >= 3 || t === 1) return '-'; // Non-finishers (DNF, DNS, DQ) and Not Started get '-'
+    if (t === 2) return '-'; // OTL gets '-'
+    if (!leader || typeof entry.adjusted_seconds !== 'number' || entry.adjusted_seconds <= 0) return '-';
+
+    const isTT = raceType === 'zamana_karsi';
+
+    if (raceType === 'turlu') {
+        const leaderLaps = Number(leader.laps_completed) || 0;
+        const entryLaps = Number(entry.laps_completed) || 0;
+        const lapDeficit = leaderLaps - entryLaps;
+
+        if (lapDeficit > 0) {
+            return lapDeficit === 1 ? '-1 Lap' : `-${lapDeficit} Laps`;
+        } else {
+            const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
+            return gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, false);
+        }
+    } else if (raceType === 'tek_gecis') {
+        const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
+        return gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, false);
+    } else {
+        // Zamana Karşı (Time Trial)
+        const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
+        return gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, true);
+    }
+}
+
 function findCategoryLeader(ordered, cfg = null) {
     if (!Array.isArray(ordered) || ordered.length === 0) return null;
     if (!cfg && activeProjectName) {
@@ -3275,58 +3904,36 @@ function findCategoryLeader(ordered, cfg = null) {
 }
 
 function applyResultsDisplayRules(ordered, cfg = null) {
+    if (!Array.isArray(ordered)) return [];
     if (!cfg && activeProjectName) {
         cfg = loadProjectConfig(activeProjectName);
     }
     const raceType = getRaceType(cfg);
-    const isTT = raceType === 'zamana_karsi';
     const leader = findCategoryLeader(ordered, cfg);
 
     ordered.forEach(entry => {
         const t = tierOf(entry, raceType);
-        if (t === 0 && leader && typeof entry.adjusted_seconds === 'number' && entry.adjusted_seconds > 0) {
-            if (raceType === 'turlu') {
+        if (t === 0) {
+            entry.gap = calculateCategoryGap(entry, leader, raceType, cfg);
+            if (raceType === 'turlu' && leader) {
                 const leaderLaps = Number(leader.laps_completed) || 0;
                 const entryLaps = Number(entry.laps_completed) || 0;
-                const lapDeficit = leaderLaps - entryLaps;
-
-                if (lapDeficit > 0) {
-                    entry.gap = `-${lapDeficit} Lap`;
-                } else {
-                    const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
-                    entry.gap = gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, false);
+                if (leaderLaps > entryLaps && entryLaps > 0) {
+                    entry.adjusted_time = '-';
                 }
-            } else if (raceType === 'tek_gecis') {
-                const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
-                entry.gap = gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, false);
-            } else {
-                // Zamana Karşı (Time Trial)
-                const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
-                entry.gap = gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, true);
             }
         } else if (t === 2) { // OTL
-            if (leader && typeof entry.adjusted_seconds === 'number' && entry.adjusted_seconds > 0) {
-                if (raceType === 'turlu') {
-                    const leaderLaps = Number(leader.laps_completed) || 0;
-                    const entryLaps = Number(entry.laps_completed) || 0;
-                    const lapDeficit = leaderLaps - entryLaps;
-                    if (lapDeficit > 0) {
-                        entry.gap = `-${lapDeficit} Lap`;
-                    } else {
-                        const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
-                        entry.gap = gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, false);
-                    }
-                } else {
-                    const gapSecs = entry.adjusted_seconds - leader.adjusted_seconds;
-                    entry.gap = gapSecs <= 0.0001 ? '-' : formatGapTime(gapSecs, isTT);
-                }
-            } else {
-                entry.gap = '-';
-            }
             entry.position = 'OTL';
             entry.category_position = 'OTL';
+            entry.gap = '-';
+            entry.avg_speed_kmh = null;
+            entry.avg_speed_str = '-';
+            entry.avg_speed = '';
         } else {
             entry.gap = '-';
+            entry.avg_speed_kmh = null;
+            entry.avg_speed_str = '-';
+            entry.avg_speed = '';
         }
 
         if (t >= 3) { // DNF, DNS, DQ
@@ -3385,6 +3992,10 @@ app.get('/api/timing/board', requireActiveProject, (req, res) => {
                 license_number: entry.license_number,
                 team: entry.team,
                 status: entry.status,
+                category_id: entry.category_id,
+                category_name: entry.category_name || catName,
+                subcategory_id: entry.subcategory_id || null,
+                subcategory_name: entry.subcategory_name || null,
                 athlete_start_time: entry.athlete_start_time || '-',
                 raw_time: entry.raw_time || '-',
                 lap_count: entry.laps_completed != null ? entry.laps_completed : '-',
@@ -3431,6 +4042,8 @@ app.get('/api/results/by-category', requireActiveProject, (req, res) => {
 
 app.get('/api/results/category-counts', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
+    const cfg = activeProjectName ? loadProjectConfig(activeProjectName) : null;
+    const isLap = cfg ? cfg.is_lap_race !== false : true;
     const entries = computeAthleteCurrentState(data);
 
     const byCategory = {};
@@ -3441,14 +4054,21 @@ app.get('/api/results/category-counts', requireActiveProject, (req, res) => {
 
     const counts = {};
     Object.keys(byCategory).forEach(catName => {
-        const catEntries = byCategory[catName];
+        const catGroup = applyResultsDisplayRules(rankGroup(byCategory[catName], cfg), cfg);
         counts[catName] = {
-            starters: catEntries.filter(e => e.status !== 'dns').length,
-            finishers: catEntries.filter(e => e.status === 'finished').length,
-            dnf: catEntries.filter(e => e.status === 'dnf').length,
-            dns: catEntries.filter(e => e.status === 'dns').length,
-            dq: catEntries.filter(e => e.status === 'dq').length,
-            otl: catEntries.filter(e => e.status === 'otl').length
+            starters: catGroup.filter(e => e.status !== 'dns' && e.status !== 'not_started').length,
+            finishers: catGroup.filter(e => {
+                const s = String(e.status || '').toLowerCase();
+                if (s === 'dns' || s === 'not_started' || s === 'dnf' || s === 'dq' || s === 'otl') return false;
+                const hasValidRank = (typeof e.position === 'number' && e.position > 0) || (!isNaN(parseInt(e.position, 10)) && parseInt(e.position, 10) > 0);
+                const hasValidFinishTime = (typeof e.adjusted_seconds === 'number' && e.adjusted_seconds > 0) || (e.adjusted_time && e.adjusted_time !== '-' && e.adjusted_time !== '');
+                const isIncomplete = (e.gap && typeof e.gap === 'string' && /-\s*\d+\s*Lap/i.test(e.gap)) || (typeof e.laps_completed === 'number' && e.laps_completed > 0 && isLap);
+                return hasValidRank && (hasValidFinishTime || isIncomplete);
+            }).length,
+            dnf: catGroup.filter(e => e.status === 'dnf').length,
+            dns: catGroup.filter(e => e.status === 'dns' || e.status === 'not_started').length,
+            dq: catGroup.filter(e => e.status === 'dq').length,
+            otl: catGroup.filter(e => e.status === 'otl').length
         };
     });
 
@@ -3589,24 +4209,28 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category || req.body?.category || '';
+    const subcategoryParam = (req.query.subcategory || req.body?.subcategory || '').trim();
     const teamParam = (req.query.team || req.body?.team || '').trim();
     const format = (req.query.format || req.body?.format || 'xlsx').toLowerCase();
     const clientTimestamp = req.body?.client_timestamp || req.query?.client_timestamp || null;
     const clientPrintTime = req.body?.client_time || req.body?.print_time || req.query?.client_time || req.query?.print_time || null;
-    const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Results', categoryName, format, clientTimestamp, req.timeZone);
+    const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Results', subcategoryParam ? `${categoryName}_${subcategoryParam}` : categoryName, format, clientTimestamp, req.timeZone);
 
     const isLapRace = config?.is_lap_race !== false && (config?.race_type === 'turlu' || config?.race_type === 'Yol Yarışı' || config?.is_lap_race === true);
-    const isOverall = !categoryName || categoryName === '__all__' || categoryName === 'Tüm Kategoriler' || categoryName === 'Tum Kategoriler';
+    const isOverall = (!categoryName || categoryName === '__all__' || categoryName === 'Tüm Kategoriler' || categoryName === 'Tum Kategoriler') && !subcategoryParam;
 
     let category = null;
-    if (!isOverall) {
+    if (!isOverall && categoryName) {
         category = data.categories.find(c => c.name.toLowerCase() === categoryName.toLowerCase());
     }
 
     const entries = computeAthleteCurrentState(data);
     let filtered = entries;
-    if (!isOverall) {
+    if (categoryName && !isOverall) {
         filtered = filtered.filter(e => (e.category_name || '').toLowerCase() === categoryName.toLowerCase());
+    }
+    if (subcategoryParam) {
+        filtered = filtered.filter(e => (e.subcategory_name || '').toLowerCase() === subcategoryParam.toLowerCase());
     }
     if (teamParam) {
         filtered = filtered.filter(e => (e.team || '').trim().toLowerCase() === teamParam.toLowerCase());
@@ -3622,51 +4246,79 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
 
     ranked.forEach(e => {
         const s = String(e.status || '').toLowerCase();
-        if (s === 'dns' || s === 'not_started') dnsCount++;
-        else if (s === 'dnf') dnfCount++;
-        else if (s === 'dq') dqCount++;
-        else if (s === 'otl') otlCount++;
-        else finishedCount++;
+        if (s === 'dns' || s === 'not_started') {
+            dnsCount++;
+        } else if (s === 'dnf') {
+            dnfCount++;
+        } else if (s === 'dq') {
+            dqCount++;
+        } else if (s === 'otl') {
+            otlCount++;
+        } else {
+            const hasValidRank = (typeof e.position === 'number' && e.position > 0) || (typeof e.position === 'string' && !isNaN(parseInt(e.position, 10)) && parseInt(e.position, 10) > 0);
+            const hasValidFinishTime = (typeof e.adjusted_seconds === 'number' && e.adjusted_seconds > 0) || (e.adjusted_time && e.adjusted_time !== '-' && e.adjusted_time !== '');
+            const isIncompleteLap = (e.gap && typeof e.gap === 'string' && /-\s*\d+\s*Lap/i.test(e.gap)) || (typeof e.laps_completed === 'number' && e.laps_completed > 0 && isLapRace);
+
+            if (hasValidRank && (hasValidFinishTime || isIncompleteLap)) {
+                finishedCount++;
+            }
+        }
     });
 
     const totalCount = ranked.length;
-    let summaryStr = `Total: ${totalCount}    Finished: ${finishedCount}    DNF: ${dnfCount}    DNS: ${dnsCount}    DQ: ${dqCount}`;
+    let summaryStr = `Toplam: ${totalCount}    Bitiren: ${finishedCount}    DNF: ${dnfCount}    DNS: ${dnsCount}    DQ: ${dqCount}`;
     if (otlCount > 0) summaryStr += `    OTL: ${otlCount}`;
 
-    const getDistanceText = (cat, allCats) => {
-        if (cat && cat.total_distance_km) {
-            return `${parseFloat(cat.total_distance_km).toFixed(2)} km`;
-        }
-        if (!cat && allCats && allCats.length > 0) {
-            const dists = allCats.map(c => parseFloat(c.total_distance_km || 0)).filter(d => d > 0);
-            if (dists.length > 0) {
-                const min = Math.min(...dists);
-                const max = Math.max(...dists);
-                return min === max ? `${min.toFixed(2)} km` : `${min.toFixed(2)} - ${max.toFixed(2)} km`;
-            }
-        }
-        return '-';
+    const formatDistanceKm = (distKm) => {
+        if (distKm == null || isNaN(distKm) || distKm <= 0) return '-';
+        const num = Number(distKm);
+        if (Number.isInteger(num)) return `${num} km`;
+        const fixed = num.toFixed(2);
+        return `${fixed.replace(/\.?0+$/, '')} km`;
     };
 
-    const winner = ranked.find(e => e.status === 'finished' && e.adjusted_seconds > 0);
-    let winnerSpeedStr = '—';
-    if (winner && winner.adjusted_seconds > 0) {
-        let winDist = winner.completed_distance_km || winner.category_total_distance_km || 0;
-        if (!winDist && category && category.total_distance_km) {
-            winDist = category.total_distance_km;
-        }
-        if (winDist > 0) {
-            const spd = winDist / (winner.adjusted_seconds / 3600);
-            winnerSpeedStr = `${spd.toFixed(2)} km/h`;
+    const leader = findCategoryLeader(ranked, config);
+    let leaderSpeedStr = '-';
+    if (leader && leader.adjusted_seconds > 0) {
+        if (leader.avg_speed_str && leader.avg_speed_str !== '-' && leader.avg_speed_str !== '—') {
+            leaderSpeedStr = leader.avg_speed_str;
+        } else if (leader.avg_speed && leader.avg_speed !== '-' && leader.avg_speed !== '—') {
+            leaderSpeedStr = String(leader.avg_speed).includes('km/h') ? leader.avg_speed : `${leader.avg_speed} km/h`;
+        } else if (leader.avg_speed_kmh != null && !isNaN(leader.avg_speed_kmh) && Number(leader.avg_speed_kmh) > 0) {
+            leaderSpeedStr = `${Number(leader.avg_speed_kmh).toFixed(2)} km/h`;
         }
     }
 
-    const distStr = getDistanceText(category, data.categories);
+    let distStr = '-';
+    if (isLapRace) {
+        if (leader && (leader.completed_distance_km > 0 || leader.laps_completed > 0)) {
+            let leaderDist = 0;
+            if (leader.completed_distance_km > 0) {
+                leaderDist = leader.completed_distance_km;
+            } else if (category) {
+                const lapDist = parseFloat(category.lap_distance_km || 0);
+                if (category.first_lap_different && category.first_lap_distance_km) {
+                    leaderDist = parseFloat(category.first_lap_distance_km) + Math.max(0, (leader.laps_completed || 1) - 1) * lapDist;
+                } else {
+                    leaderDist = (leader.laps_completed || 1) * lapDist;
+                }
+            }
+            distStr = formatDistanceKm(leaderDist);
+        } else if (category && (category.total_distance_km || category.distance_km)) {
+            distStr = formatDistanceKm(parseFloat(category.total_distance_km || category.distance_km));
+        } else if (config && (config.total_distance_km || config.race_distance_km)) {
+            distStr = formatDistanceKm(parseFloat(config.total_distance_km || config.race_distance_km));
+        }
+    } else {
+        const d = category ? parseFloat(category.total_distance_km || category.distance_km || 0) : parseFloat(config?.total_distance_km || config?.race_distance_km || 0);
+        distStr = formatDistanceKm(d);
+    }
+
     const metadata = {
         date: TimeService.formatDisplayDate(config?.race_date, req.timeZone),
-        time: category?.start_time || '--:--:--',
+        time: category?.start_time || config?.start_time || '--:--:--',
         distance: distStr,
-        avg_speed: winnerSpeedStr,
+        avg_speed: leaderSpeedStr || '-',
         is_lap_race: isLapRace
     };
 
@@ -3833,27 +4485,13 @@ app.get('/api/logs', requireActiveProject, (req, res) => {
         let netTime = l.corrected_time || '-';
         let statusLabel = 'Kayıtlı';
 
+        if (athlete) {
+            const authStatus = getAthleteAuthoritativeStatus(athlete, data);
+            statusLabel = authStatus.label;
+        }
+
         if (isTT) {
-            if (athlete) {
-                if (['dns', 'dnf', 'dq', 'otl'].includes(athlete.status)) {
-                    statusLabel = athlete.status.toUpperCase();
-                } else if (l.lap_number >= 2 || athlete.status === 'finished') {
-                    statusLabel = 'Bitirdi';
-                } else if (l.lap_number === 1 || athlete.status === 'started') {
-                    statusLabel = 'Start Aldı';
-                }
-            }
             netTime = (l.lap_number >= 2 || (athlete && athlete.status === 'finished' && l.corrected_time && l.corrected_time !== '-')) ? l.corrected_time : '--';
-        } else {
-            if (athlete) {
-                if (['dns', 'dnf', 'dq', 'otl'].includes(athlete.status)) {
-                    statusLabel = athlete.status.toUpperCase();
-                } else if (athlete.status === 'finished') {
-                    statusLabel = 'Bitirdi';
-                } else if (l.lap_number > 0) {
-                    statusLabel = 'Yarışta';
-                }
-            }
         }
 
         return {

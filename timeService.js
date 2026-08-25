@@ -522,4 +522,28 @@ export class TimeService {
         const cleanExt = (format || 'pdf').toLowerCase().replace(/^\.+/, '');
         return `${prefix}_${catSegment}_${timestamp}.${cleanExt}`;
     }
+
+    /**
+     * Authoritative average speed calculation in km/h.
+     * Speed = distance (km) / time (hours).
+     * Returns a float with 2 decimal places (or null if distance or time is missing/invalid/<=0).
+     */
+    static calculateAverageSpeedKmh(distanceKm, validTimeSeconds) {
+        const dist = (typeof distanceKm === 'number') ? distanceKm : parseFloat(distanceKm);
+        const timeSecs = (typeof validTimeSeconds === 'number') ? validTimeSeconds : parseFloat(validTimeSeconds);
+        if (!dist || isNaN(dist) || dist <= 0) return null;
+        if (!timeSecs || isNaN(timeSecs) || timeSecs <= 0) return null;
+        const speed = dist / (timeSecs / 3600);
+        if (!isFinite(speed) || isNaN(speed) || speed <= 0) return null;
+        return parseFloat(speed.toFixed(2));
+    }
+
+    /**
+     * Authoritative average speed display string (e.g., "25.00 km/h" or "25.00" or "-").
+     */
+    static formatAverageSpeed(distanceKm, validTimeSeconds, withUnit = true) {
+        const kmh = this.calculateAverageSpeedKmh(distanceKm, validTimeSeconds);
+        if (kmh === null) return '-';
+        return withUnit ? `${kmh.toFixed(2)} km/h` : kmh.toFixed(2);
+    }
 }

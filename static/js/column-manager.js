@@ -2,35 +2,60 @@
 // Supports column visibility, drag & drop column ordering, column resizing, per-race layout persistence, and popup UI.
 
 const ColumnManager = (function () {
+    const DEFAULTS_TIME_TRIAL_RACE = [
+        { key: 'category_position', label: 'Sıra', width: 60, visible: true },
+        { key: 'bib_number', label: 'Numara', width: 75, visible: true },
+        { key: 'first_name', label: 'Ad', width: 120, visible: true },
+        { key: 'last_name', label: 'Soyad', width: 120, visible: true },
+        { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
+        { key: 'team', label: 'Takım', width: 130, visible: true },
+        { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: true },
+        { key: 'raw_time', label: 'Kronometre', width: 110, visible: true, align: 'right' },
+        { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
+        { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
+        { key: 'status', label: 'Durum', width: 100, visible: true, align: 'right' },
+        // Hidden optional columns for column customization popup
+        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
+        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
+        { key: 'lap_count', label: 'Tur', width: 60, visible: false },
+        { key: 'last_lap_time', label: 'Son Tur', width: 110, visible: false, align: 'right' }
+    ];
+
+    const DEFAULTS_NORMAL_RACE = [
+        { key: 'category_position', label: 'Sıra', width: 60, visible: true },
+        { key: 'bib_number', label: 'Numara', width: 75, visible: true },
+        { key: 'first_name', label: 'Ad', width: 120, visible: true },
+        { key: 'last_name', label: 'Soyad', width: 120, visible: true },
+        { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
+        { key: 'team', label: 'Takım', width: 130, visible: true },
+        { key: 'lap_count', label: 'Tur', width: 60, visible: true },
+        { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
+        { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
+        { key: 'last_lap_time', label: 'Son Tur', width: 110, visible: true, align: 'right' },
+        { key: 'status', label: 'Durum', width: 100, visible: true, align: 'right' },
+        // Hidden optional columns for column customization popup
+        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
+        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
+        { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: false },
+        { key: 'raw_time', label: 'Kronometre', width: 110, visible: false, align: 'right' }
+    ];
+
     const DEFAULTS = {
-        race: [
-            { key: 'category_position', label: 'Sıra', width: 60, visible: true },
-            { key: 'bib_number', label: 'Numara', width: 75, visible: true },
-            { key: 'first_name', label: 'Ad', width: 120, visible: true },
-            { key: 'last_name', label: 'Soyad', width: 120, visible: true },
-            { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
-            { key: 'team', label: 'Takım', width: 130, visible: true },
-            { key: 'category_name', label: 'Kategori', width: 120, visible: true },
-            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: false },
-            { key: 'raw_time', label: 'Kronometre', width: 110, visible: false, align: 'right' },
-            { key: 'lap_count', label: 'Tur', width: 60, visible: true },
-            { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
-            { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
-            { key: 'last_lap_time', label: 'Son Tur', width: 110, visible: true, align: 'right' },
-            { key: 'status', label: 'Durum', width: 100, visible: true, align: 'right' }
-        ],
+        race: DEFAULTS_NORMAL_RACE,
         athletes: [
             { key: '_row', label: '#', width: 45, visible: true },
             { key: 'bib_number', label: 'Numara', width: 70, visible: true },
             { key: 'first_name', label: 'Ad', width: 130, visible: true },
             { key: 'last_name', label: 'Soyad', width: 130, visible: true },
-            { key: 'category_name', label: 'Kategori', width: 120, visible: true },
             { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
             { key: 'team', label: 'Takım', width: 130, visible: true },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90, visible: true },
-            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: true },
             { key: 'chip_number', label: 'Çip No', width: 90, visible: true },
-            { key: 'chip_id', label: 'Çip ID', width: 100, visible: true }
+            { key: 'chip_id', label: 'Çip ID', width: 100, visible: true },
+            { key: 'category_name', label: 'Kategori', width: 120, visible: true },
+            { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: true },
+            { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: true },
+            { key: 'print_start_time', label: 'Saat', width: 90, visible: true }
         ],
         log: [
             { key: 'log_no', label: 'Sıra No', width: 60, visible: true },
@@ -55,6 +80,7 @@ const ColumnManager = (function () {
             { key: 'team', label: 'Takım', width: 130, visible: true },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90, visible: true },
             { key: 'category_name', label: 'Kategori', width: 120, visible: true },
+            { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
             { key: 'laps_completed', label: 'Tur', width: 60, visible: true },
             { key: 'adjusted_time', label: 'Süre', width: 110, visible: true, align: 'right' },
             { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
@@ -64,13 +90,40 @@ const ColumnManager = (function () {
 
     let activePopup = null;
 
+    function isSubcategoriesEnabled() {
+        if (typeof window !== 'undefined') {
+            if (window.activeProjectConfig && window.activeProjectConfig.has_subcategories !== undefined) {
+                return Boolean(window.activeProjectConfig.has_subcategories);
+            }
+            if (window.ApplicationState && window.ApplicationState.state) {
+                const ar = window.ApplicationState.state.activeRace;
+                if (ar && ar.has_subcategories !== undefined) return Boolean(ar.has_subcategories);
+            }
+            if (window.activeProject && window.activeProject.has_subcategories !== undefined) {
+                return Boolean(window.activeProject.has_subcategories);
+            }
+        }
+        return false;
+    }
+
     function isCurrentRaceTimeTrial() {
-        if (window.ApplicationState && window.ApplicationState.state) {
-            const ar = window.ApplicationState.state.activeRace;
-            const sw = window.ApplicationState.state.stopwatchState;
-            if (ar?.is_time_trial || sw?.is_time_trial) return true;
-            const raceType = (ar?.race_type || '').toLowerCase();
-            if (raceType.includes('zamana karşı') || raceType.includes('time trial')) return true;
+        if (typeof window !== 'undefined') {
+            if (window.activeProjectConfig) {
+                const cfg = window.activeProjectConfig;
+                if (cfg.is_time_trial) return true;
+                const rt = String(cfg.race_type || '').toLowerCase();
+                if (rt.includes('zamana karşı') || rt.includes('zamana karsi') || rt.includes('time trial')) return true;
+            }
+            if (window.ApplicationState && window.ApplicationState.state) {
+                const ar = window.ApplicationState.state.activeRace;
+                const sw = window.ApplicationState.state.stopwatchState;
+                if (ar?.is_time_trial || sw?.is_time_trial) return true;
+                const raceType = (ar?.race_type || '').toLowerCase();
+                if (raceType.includes('zamana karşı') || raceType.includes('zamana karsi') || raceType.includes('time trial')) return true;
+            }
+            if (window.latestBoard && (window.latestBoard.is_time_trial || window.latestBoard.config?.is_time_trial)) {
+                return true;
+            }
         }
         return false;
     }
@@ -91,6 +144,25 @@ const ColumnManager = (function () {
     }
 
     function getDefaultColumns(pageKey) {
+        const hasSubcats = isSubcategoriesEnabled();
+        if (pageKey === 'race') {
+            const defs = isCurrentRaceTimeTrial() ? DEFAULTS_TIME_TRIAL_RACE : DEFAULTS_NORMAL_RACE;
+            return defs.map(col => {
+                if (col.key === 'subcategory_name' && hasSubcats) {
+                    return { ...col, visible: true };
+                }
+                return { ...col };
+            });
+        }
+        if (pageKey === 'results') {
+            const defs = DEFAULTS.results || [];
+            return defs.map(col => {
+                if (col.key === 'subcategory_name' && hasSubcats) {
+                    return { ...col, visible: true };
+                }
+                return { ...col };
+            });
+        }
         const defs = DEFAULTS[pageKey] || [];
         return defs.map(col => ({ ...col }));
     }
@@ -98,6 +170,9 @@ const ColumnManager = (function () {
     function getLayout(pageKey) {
         const key = getStorageKey(pageKey);
         const defaults = getDefaultColumns(pageKey);
+        const hasSubcats = isSubcategoriesEnabled();
+
+        let result = defaults;
 
         try {
             const savedStr = localStorage.getItem(key);
@@ -125,14 +200,31 @@ const ColumnManager = (function () {
                         merged.push({ ...defCol });
                     });
 
-                    return merged;
+                    result = merged;
                 }
             }
         } catch (e) {
             console.error('Error loading column layout:', e);
         }
 
-        return defaults;
+        if (!hasSubcats && pageKey !== 'athletes') {
+            result = result.filter(col => col.key !== 'subcategory_name');
+        }
+
+        if (pageKey === 'athletes') {
+            const subColIdx = result.findIndex(col => col.key === 'subcategory_name');
+            if (subColIdx === -1) {
+                const catColIdx = result.findIndex(col => col.key === 'category_name');
+                const subColDef = { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: true };
+                if (catColIdx !== -1) {
+                    result.splice(catColIdx + 1, 0, subColDef);
+                } else {
+                    result.push(subColDef);
+                }
+            }
+        }
+
+        return result;
     }
 
     function saveLayout(pageKey, columns) {

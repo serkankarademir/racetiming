@@ -137,6 +137,9 @@ const ApplicationState = {
             if (res.ok) {
                 const data = await res.json();
                 this.state = data;
+                if (typeof window.syncChronometerWithState === 'function' && data.stopwatchState) {
+                    window.syncChronometerWithState(data.stopwatchState);
+                }
                 this.updateUI();
                 this.notify();
             }

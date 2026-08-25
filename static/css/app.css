@@ -2090,6 +2090,36 @@ th.th-actions, td.td-actions {
     margin-bottom: 6px;
 }
 
+.results-subheader-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 8px 16px;
+    background: var(--bg-surface-2, #1e293b);
+    border: 1px solid var(--border, #334155);
+    border-radius: var(--radius-sm, 6px);
+    margin-bottom: 8px;
+    font-size: 0.85rem;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.results-subheader-bar .subheader-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.results-subheader-bar .subheader-label {
+    color: var(--text-muted, #94a3b8);
+    font-weight: 600;
+}
+
+.results-subheader-bar .subheader-value {
+    color: var(--text, #f8fafc);
+    font-weight: 700;
+}
+
 .results-table-scroll-container {
     flex: 1;
     overflow-y: auto;
