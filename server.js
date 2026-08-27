@@ -420,7 +420,11 @@ function loadProjectConfig(name) {
     const file = getConfigFile(name);
     if (!fs.existsSync(file)) return null;
     try {
-        return JSON.parse(fs.readFileSync(file, 'utf-8'));
+        const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        if (cfg) {
+            console.log(`[RaceConfig] Loading race: name=${name} has_subcategories=${Boolean(cfg.has_subcategories)}`);
+        }
+        return cfg;
     } catch (e) {
         return null;
     }
@@ -444,6 +448,9 @@ function syncActiveUmutFile(name) {
 }
 
 function saveProjectConfig(name, config) {
+    if (config) {
+        console.log(`[RaceConfig] Saving race: name=${name} has_subcategories=${Boolean(config.has_subcategories)}`);
+    }
     atomicWriteJsonSync(getConfigFile(name), config);
     syncActiveUmutFile(name);
 }
@@ -1139,6 +1146,7 @@ app.get('/api/project', (req, res) => {
             description: cfg.description || '',
             is_lap_race: cfg.is_lap_race !== false,
             is_time_trial: Boolean(cfg.is_time_trial),
+            has_subcategories: Boolean(cfg.has_subcategories),
             official_left_title: cfg.official_left_title || 'Finiş Hakemi',
             official_left_name: cfg.official_left_name || '',
             official_right_title: (!cfg.official_right_title || cfg.official_right_title === 'Baş Hakem') ? 'Yarış Komiseri' : cfg.official_right_title,
@@ -1426,6 +1434,9 @@ app.put('/api/project/:name/settings', (req, res) => {
     Object.keys(data).forEach(key => {
         cfg[key] = data[key];
     });
+    if (data.has_subcategories !== undefined) {
+        cfg.has_subcategories = Boolean(data.has_subcategories);
+    }
     const isTT = isTimeTrialRace(cfg);
     if (isTT) {
         cfg.is_time_trial = true;
@@ -3999,7 +4010,9 @@ app.get('/api/timing/board', requireActiveProject, (req, res) => {
                 athlete_start_time: entry.athlete_start_time || '-',
                 raw_time: entry.raw_time || '-',
                 lap_count: entry.laps_completed != null ? entry.laps_completed : '-',
+                laps_completed: entry.laps_completed != null ? entry.laps_completed : 0,
                 elapsed_time: entry.adjusted_time || '-',
+                adjusted_seconds: entry.adjusted_seconds != null ? entry.adjusted_seconds : null,
                 gap: entry.gap || '-',
                 last_lap_time: entry.last_lap_time || '-',
                 category_position: entry.position,
@@ -4142,16 +4155,18 @@ app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProje
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category || req.body?.category || '';
+    const subcategoryName = req.query.subcategory || req.body?.subcategory || '';
+    const subcategoryId = req.query.subcategory_id ? Number(req.query.subcategory_id) : (req.body?.subcategory_id ? Number(req.body.subcategory_id) : null);
     const clientTimestamp = req.body?.client_timestamp || req.query?.client_timestamp || null;
     const clientPrintTime = req.body?.client_time || req.body?.print_time || req.query?.client_time || req.query?.print_time || null;
-    const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Podium', categoryName, 'pdf', clientTimestamp, req.timeZone);
+    const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Podium', subcategoryName ? `${categoryName}_${subcategoryName}` : categoryName, 'pdf', clientTimestamp, req.timeZone);
     const raceName = (req.body?.race_name || config?.name || 'Yarış').trim();
 
     // Client sent explicit categoriesData
     if (req.method === 'POST' && req.body && Array.isArray(req.body.categoriesData)) {
         return generatePodiumPDF(res, {
             raceName,
-            subtitle: req.body.subtitle || (categoryName ? categoryName : 'Tüm Kategoriler'),
+            subtitle: req.body.subtitle || (categoryName ? (subcategoryName ? `${categoryName} - ${subcategoryName}` : categoryName) : 'Tüm Kategoriler'),
             config,
             categoriesData: req.body.categoriesData,
             filename: exportFilename,
@@ -4174,10 +4189,20 @@ app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProje
         });
     }
 
-    const categoriesData = catsToExport.map(catName => {
+    const categoriesData = [];
+    catsToExport.forEach(catName => {
         const catObj = definedCats.find(c => c.name.toLowerCase() === catName.toLowerCase());
         let catEntries = entries.filter(e => (e.category_name || '').toLowerCase() === catName.toLowerCase());
-        let ranked = applyResultsDisplayRules(rankGroup(catEntries));
+        
+        if (subcategoryId || subcategoryName) {
+            catEntries = catEntries.filter(e => {
+                if (subcategoryId && e.subcategory_id != null) return Number(e.subcategory_id) === subcategoryId;
+                if (subcategoryName && e.subcategory_name) return e.subcategory_name.trim().toLowerCase() === subcategoryName.trim().toLowerCase();
+                return false;
+            });
+        }
+
+        let ranked = applyResultsDisplayRules(rankGroup(catEntries, config), config);
         
         // Filter only valid top 3 (exclude OTL, DNF, DNS, DQ)
         const valid = ranked.filter(r => {
@@ -4187,11 +4212,16 @@ app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProje
             return !isNaN(posNum) && posNum > 0;
         }).slice(0, 3);
 
-        return {
+        const subName = subcategoryName || (subcategoryId && catObj && Array.isArray(catObj.subcategories) ? (catObj.subcategories.find(s => s.id === subcategoryId)?.name) : null);
+
+        categoriesData.push({
             categoryName: catName,
+            mainCategoryName: catName,
+            subcategoryName: subName || null,
+            subcategoryId: subcategoryId || null,
             color: catObj?.color || '#3b82f6',
             athletes: valid
-        };
+        });
     });
 
     return generatePodiumPDF(res, {
@@ -4210,6 +4240,7 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category || req.body?.category || '';
     const subcategoryParam = (req.query.subcategory || req.body?.subcategory || '').trim();
+    const subcategoryId = req.query.subcategory_id ? Number(req.query.subcategory_id) : (req.body?.subcategory_id ? Number(req.body.subcategory_id) : null);
     const teamParam = (req.query.team || req.body?.team || '').trim();
     const format = (req.query.format || req.body?.format || 'xlsx').toLowerCase();
     const clientTimestamp = req.body?.client_timestamp || req.query?.client_timestamp || null;
@@ -4217,7 +4248,7 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
     const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Results', subcategoryParam ? `${categoryName}_${subcategoryParam}` : categoryName, format, clientTimestamp, req.timeZone);
 
     const isLapRace = config?.is_lap_race !== false && (config?.race_type === 'turlu' || config?.race_type === 'Yol Yarışı' || config?.is_lap_race === true);
-    const isOverall = (!categoryName || categoryName === '__all__' || categoryName === 'Tüm Kategoriler' || categoryName === 'Tum Kategoriler') && !subcategoryParam;
+    const isOverall = (!categoryName || categoryName === '__all__' || categoryName === 'Tüm Kategoriler' || categoryName === 'Tum Kategoriler') && !subcategoryParam && !subcategoryId;
 
     let category = null;
     if (!isOverall && categoryName) {
@@ -4229,7 +4260,9 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
     if (categoryName && !isOverall) {
         filtered = filtered.filter(e => (e.category_name || '').toLowerCase() === categoryName.toLowerCase());
     }
-    if (subcategoryParam) {
+    if (subcategoryId) {
+        filtered = filtered.filter(e => e.subcategory_id != null && Number(e.subcategory_id) === subcategoryId);
+    } else if (subcategoryParam) {
         filtered = filtered.filter(e => (e.subcategory_name || '').toLowerCase() === subcategoryParam.toLowerCase());
     }
     if (teamParam) {

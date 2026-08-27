@@ -1,6 +1,16 @@
 // Race Manager: Complete race lifecycle management, New/Edit Race modal,
 // category management, native file dialogs for .umut packages, and live synchronization.
 
+function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 const CATEGORY_PALETTE = [
     '#2563eb', // Royal Blue
     '#16a34a', // Emerald Green
@@ -938,7 +948,7 @@ function openCategoryModal(isEdit = false, catData = null) {
     const submitBtn = document.getElementById('cat-submit-btn');
     const msgEl = document.getElementById('category-form-mesaj');
     const hasSubcats = Boolean(activeProject && activeProject.has_subcategories);
-    const allowSubcats = hasSubcats || (categories && categories.length > 0);
+    const allowSubcats = hasSubcats;
     const typeGroup = document.getElementById('cat_type_selection_group');
 
     if (msgEl) msgEl.textContent = '';
@@ -1240,7 +1250,7 @@ function renderCategories() {
     }
 
     const isLap = activeProject ? (activeProject.is_lap_race !== false) : true;
-    const hasSubcategories = Boolean(activeProject && activeProject.has_subcategories) || categories.some(c => Array.isArray(c.subcategories) && c.subcategories.length > 0);
+    const hasSubcategories = Boolean(activeProject && activeProject.has_subcategories);
 
     categories.forEach(cat => {
         const numLapsDisplay = isLap ? (cat.number_of_laps || cat.laps || 1) : '-';

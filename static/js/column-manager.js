@@ -9,14 +9,14 @@ const ColumnManager = (function () {
         { key: 'last_name', label: 'Soyad', width: 120, visible: true },
         { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
         { key: 'team', label: 'Takım', width: 130, visible: true },
+        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
+        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
         { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: true },
         { key: 'raw_time', label: 'Kronometre', width: 110, visible: true, align: 'right' },
         { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
         { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
         { key: 'status', label: 'Durum', width: 100, visible: true, align: 'right' },
         // Hidden optional columns for column customization popup
-        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
-        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
         { key: 'lap_count', label: 'Tur', width: 60, visible: false },
         { key: 'last_lap_time', label: 'Son Tur', width: 110, visible: false, align: 'right' }
     ];
@@ -28,14 +28,14 @@ const ColumnManager = (function () {
         { key: 'last_name', label: 'Soyad', width: 120, visible: true },
         { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
         { key: 'team', label: 'Takım', width: 130, visible: true },
+        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
+        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
         { key: 'lap_count', label: 'Tur', width: 60, visible: true },
         { key: 'elapsed_time', label: 'Zaman', width: 110, visible: true, align: 'right' },
         { key: 'gap', label: 'Fark', width: 100, visible: true, align: 'right' },
         { key: 'last_lap_time', label: 'Son Tur', width: 110, visible: true, align: 'right' },
         { key: 'status', label: 'Durum', width: 100, visible: true, align: 'right' },
         // Hidden optional columns for column customization popup
-        { key: 'category_name', label: 'Kategori', width: 120, visible: false },
-        { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: false },
         { key: 'athlete_start_time', label: 'Çıkış Saati', width: 100, visible: false },
         { key: 'raw_time', label: 'Kronometre', width: 110, visible: false, align: 'right' }
     ];
@@ -197,6 +197,18 @@ const ColumnManager = (function () {
 
                     // Add any default columns that weren't in saved layout
                     defaultMap.forEach(defCol => {
+                        if (defCol.key === 'subcategory_name') {
+                            const catIdx = merged.findIndex(c => c.key === 'category_name');
+                            if (catIdx !== -1) {
+                                merged.splice(catIdx + 1, 0, { ...defCol });
+                                return;
+                            }
+                            const teamIdx = merged.findIndex(c => c.key === 'team');
+                            if (teamIdx !== -1) {
+                                merged.splice(teamIdx + 1, 0, { ...defCol });
+                                return;
+                            }
+                        }
                         merged.push({ ...defCol });
                     });
 
@@ -207,20 +219,23 @@ const ColumnManager = (function () {
             console.error('Error loading column layout:', e);
         }
 
-        if (!hasSubcats && pageKey !== 'athletes') {
-            result = result.filter(col => col.key !== 'subcategory_name');
-        }
-
-        if (pageKey === 'athletes') {
-            const subColIdx = result.findIndex(col => col.key === 'subcategory_name');
-            if (subColIdx === -1) {
-                const catColIdx = result.findIndex(col => col.key === 'category_name');
-                const subColDef = { key: 'subcategory_name', label: 'Alt Kategori', width: 110, visible: true };
-                if (catColIdx !== -1) {
-                    result.splice(catColIdx + 1, 0, subColDef);
-                } else {
-                    result.push(subColDef);
-                }
+        // Ensure subcategory_name is present in layout if missing
+        const subColIdx = result.findIndex(col => col.key === 'subcategory_name');
+        if (subColIdx === -1) {
+            const catColIdx = result.findIndex(col => col.key === 'category_name');
+            const teamColIdx = result.findIndex(col => col.key === 'team');
+            const subColDef = {
+                key: 'subcategory_name',
+                label: 'Alt Kategori',
+                width: 110,
+                visible: pageKey === 'athletes' ? true : false
+            };
+            if (catColIdx !== -1) {
+                result.splice(catColIdx + 1, 0, subColDef);
+            } else if (teamColIdx !== -1) {
+                result.splice(teamColIdx + 1, 0, subColDef);
+            } else {
+                result.push(subColDef);
             }
         }
 

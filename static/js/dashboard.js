@@ -1,5 +1,15 @@
 // dashboard.js - Race page timing & live board management
 
+function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 const slidersSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>`;
 
 window.clientTZ = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
@@ -563,7 +573,10 @@ async function applyStatus(bibNumber, status) {
 
 // --- Live Board Table Render & Category Tab Management ---
 let latestBoard = {};
-let activeCategoryTab = null;
+let activeCategoryTab = '__all__';
+let activeCategoryId = null;
+let activeSubcategoryTab = '__all__';
+let activeSubcategoryId = null;
 
 function statusRowClass(status, hasTouched, isUnknown) {
     const classes = [];
@@ -576,62 +589,144 @@ function statusRowClass(status, hasTouched, isUnknown) {
     return classes.join(' ');
 }
 
-function getCombinedAllCategoriesGroup() {
+function parseDashboardTimeToSeconds(timeStr, adjustedSeconds = null) {
+    if (typeof adjustedSeconds === 'number' && adjustedSeconds > 0) {
+        return adjustedSeconds;
+    }
+    if (!timeStr || timeStr === '-' || timeStr === '') return 99999999;
+    let str = String(timeStr).trim();
+    if (str.startsWith('+')) str = str.substring(1).trim();
+    let hours = 0;
+    if (str.includes('h')) {
+        const parts = str.split('h');
+        hours = parseFloat(parts[0]) || 0;
+        str = parts[1] || '';
+    }
+    if (str.includes("'") || str.includes('"')) {
+        let minutes = 0, seconds = 0, ms = 0;
+        if (str.includes("'")) {
+            const mParts = str.split("'");
+            minutes = parseFloat(mParts[0]) || 0;
+            str = mParts[1] || '';
+        }
+        if (str.includes('"')) {
+            const secParts = str.split('"');
+            seconds = parseFloat(secParts[0]) || 0;
+            if (secParts[1] && secParts[1].startsWith('.')) {
+                ms = parseFloat(secParts[1]) || 0;
+            }
+        } else if (str) {
+            seconds = parseFloat(str) || 0;
+        }
+        return hours * 3600 + minutes * 60 + seconds + ms;
+    }
+    if (str.includes(':')) {
+        const parts = str.split(':').map(Number);
+        let secAcc = 0.0;
+        for (const part of parts) {
+            if (!isNaN(part)) secAcc = secAcc * 60 + part;
+        }
+        return hours * 3600 + secAcc;
+    }
+    const parsed = parseFloat(str);
+    return isNaN(parsed) ? 99999999 : parsed;
+}
+
+function formatDashboardGap(totalSeconds, milliseconds = false) {
+    if (totalSeconds === null || totalSeconds === undefined) return '-';
+    totalSeconds = Math.max(0.0, Number(totalSeconds) || 0.0);
+    if (totalSeconds <= 0.0001) return '-';
+
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    let result = '';
+    if (milliseconds) {
+        let totalMs = Math.round(totalSeconds * 1000);
+        let ms = totalMs % 1000;
+        let totalSecs = Math.floor(totalMs / 1000);
+        let hours = Math.floor(totalSecs / 3600);
+        let minutes = Math.floor((totalSecs % 3600) / 60);
+        let seconds = totalSecs % 60;
+        if (hours > 0) {
+            result = `+${hours}h${pad(minutes)}'${pad(seconds)}".${pad(ms, 3)}`;
+        } else {
+            result = `+${pad(minutes)}'${pad(seconds)}".${pad(ms, 3)}`;
+        }
+    } else {
+        let wholeSeconds = Math.round(totalSeconds);
+        const hours = Math.floor(wholeSeconds / 3600);
+        const remainder = wholeSeconds % 3600;
+        const minutes = Math.floor(remainder / 60);
+        const seconds = remainder % 60;
+        if (hours > 0) {
+            result = `+${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+        } else {
+            result = `+${pad(minutes)}:${pad(seconds)}`;
+        }
+    }
+    return result;
+}
+
+function getCalculatedScopeGroup(scope, catName = null, catId = null, subcatName = null, subcatId = null) {
     const combined = { active: [], not_started: [], otl: [], dnf: [], dns: [], dq: [] };
 
-    Object.keys(latestBoard || {}).forEach(catName => {
-        const catData = latestBoard[catName] || {};
+    // 1. Gather athletes according to scope
+    if (scope === 'global') {
+        Object.keys(latestBoard || {}).forEach(cName => {
+            const catData = latestBoard[cName] || {};
+            ['active', 'not_started', 'otl', 'dnf', 'dns', 'dq'].forEach(key => {
+                (catData[key] || []).forEach(athlete => {
+                    combined[key].push({
+                        ...athlete,
+                        category_name: athlete.category_name || cName
+                    });
+                });
+            });
+        });
+    } else if (scope === 'category') {
+        let catData = latestBoard[catName];
+        if (!catData && catId != null) {
+            const foundKey = Object.keys(latestBoard || {}).find(k => {
+                const arr = (latestBoard[k]?.active || []).concat(latestBoard[k]?.not_started || []);
+                return arr.some(a => a.category_id && Number(a.category_id) === Number(catId));
+            });
+            if (foundKey) catData = latestBoard[foundKey];
+        }
+        catData = catData || {};
         ['active', 'not_started', 'otl', 'dnf', 'dns', 'dq'].forEach(key => {
             (catData[key] || []).forEach(athlete => {
                 combined[key].push({
                     ...athlete,
-                    category_name: catName
+                    category_name: athlete.category_name || catName
                 });
             });
         });
-    });
-
-    function timeToSeconds(timeStr) {
-        if (!timeStr || timeStr === '-') return 99999999;
-        let str = String(timeStr).trim();
-        if (str.startsWith('+')) str = str.substring(1);
-        let hours = 0;
-        if (str.includes('h')) {
-            const parts = str.split('h');
-            hours = parseFloat(parts[0]) || 0;
-            str = parts[1] || '';
+    } else if (scope === 'subcategory') {
+        let catData = latestBoard[catName];
+        if (!catData && catId != null) {
+            const foundKey = Object.keys(latestBoard || {}).find(k => {
+                const arr = (latestBoard[k]?.active || []).concat(latestBoard[k]?.not_started || []);
+                return arr.some(a => a.category_id && Number(a.category_id) === Number(catId));
+            });
+            if (foundKey) catData = latestBoard[foundKey];
         }
-        if (str.includes("'") || str.includes('"')) {
-            let minutes = 0, seconds = 0, ms = 0;
-            if (str.includes("'")) {
-                const mParts = str.split("'");
-                minutes = parseFloat(mParts[0]) || 0;
-                str = mParts[1] || '';
-            }
-            if (str.includes('"')) {
-                const secParts = str.split('"');
-                seconds = parseFloat(secParts[0]) || 0;
-                if (secParts[1] && secParts[1].startsWith('.')) {
-                    ms = parseFloat(secParts[1]) || 0;
+        catData = catData || {};
+        ['active', 'not_started', 'otl', 'dnf', 'dns', 'dq'].forEach(key => {
+            (catData[key] || []).forEach(athlete => {
+                const matchId = subcatId != null && athlete.subcategory_id != null && Number(athlete.subcategory_id) === Number(subcatId);
+                const matchName = subcatName && athlete.subcategory_name && athlete.subcategory_name.trim().toLowerCase() === String(subcatName).trim().toLowerCase();
+                if (matchId || matchName) {
+                    combined[key].push({
+                        ...athlete,
+                        category_name: athlete.category_name || catName
+                    });
                 }
-            } else if (str) {
-                seconds = parseFloat(str) || 0;
-            }
-            return hours * 3600 + minutes * 60 + seconds + ms;
-        }
-        if (str.includes(':')) {
-            const parts = str.split(':').map(Number);
-            let secAcc = 0.0;
-            for (const part of parts) {
-                if (!isNaN(part)) secAcc = secAcc * 60 + part;
-            }
-            return hours * 3600 + secAcc;
-        }
-        return parseFloat(str) || 99999999;
+            });
+        });
     }
 
     const clientRaceType = getClientRaceType();
 
+    // 2. Sort active tier by race type rules and assign Sıra (1..N)
     if (clientRaceType === 'zamana_karsi') {
         combined.active.sort((a, b) => {
             const aFin = a.status === 'finished' && a.elapsed_time && a.elapsed_time !== '-';
@@ -639,7 +734,7 @@ function getCombinedAllCategoriesGroup() {
             if (aFin && !bFin) return -1;
             if (!aFin && bFin) return 1;
             if (aFin && bFin) {
-                return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+                return parseDashboardTimeToSeconds(a.elapsed_time, a.adjusted_seconds) - parseDashboardTimeToSeconds(b.elapsed_time, b.adjusted_seconds);
             }
             return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
         });
@@ -660,7 +755,7 @@ function getCombinedAllCategoriesGroup() {
             if (aFin && !bFin) return -1;
             if (!aFin && bFin) return 1;
             if (aFin && bFin) {
-                return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+                return parseDashboardTimeToSeconds(a.elapsed_time, a.adjusted_seconds) - parseDashboardTimeToSeconds(b.elapsed_time, b.adjusted_seconds);
             }
             return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
         });
@@ -669,23 +764,87 @@ function getCombinedAllCategoriesGroup() {
             e.category_position = idx + 1;
         });
     } else {
-        // Turlu Yarış: Sort active tier by lap_count DESC, elapsed_time ASC
+        // Turlu Yarış: Sort active tier by completed laps DESC, then elapsed_time ASC
         combined.active.sort((a, b) => {
-            const lapsA = Number(a.lap_count) || 0;
-            const lapsB = Number(b.lap_count) || 0;
+            const lapsA = Number(a.lap_count != null && a.lap_count !== '-' ? a.lap_count : a.laps_completed) || 0;
+            const lapsB = Number(b.lap_count != null && b.lap_count !== '-' ? b.lap_count : b.laps_completed) || 0;
             if (lapsB !== lapsA) {
                 return lapsB - lapsA;
             }
-            return timeToSeconds(a.elapsed_time) - timeToSeconds(b.elapsed_time);
+            const timeA = parseDashboardTimeToSeconds(a.elapsed_time, a.adjusted_seconds);
+            const timeB = parseDashboardTimeToSeconds(b.elapsed_time, b.adjusted_seconds);
+            if (timeA !== timeB) {
+                return timeA - timeB;
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
         });
 
-        // Assign overall rank 1..N for active tier
         combined.active.forEach((e, idx) => {
             e.category_position = idx + 1;
         });
     }
 
-    // Sort OTL group: latest OTL first (otl_timestamp DESC)
+    // 3. Find Scope Leader and calculate Fark (Gap)
+    let leader = null;
+    if (clientRaceType === 'zamana_karsi') {
+        leader = combined.active.find(e => e.status === 'finished' && e.elapsed_time && e.elapsed_time !== '-');
+    } else if (clientRaceType === 'tek_gecis') {
+        leader = combined.active.find(e => (e.status === 'finished' || (e.lap_count && e.lap_count >= 1)) && e.elapsed_time && e.elapsed_time !== '-');
+    } else {
+        // Lap race: first active athlete with at least 1 lap and valid time
+        leader = combined.active.find(e => (Number(e.lap_count != null && e.lap_count !== '-' ? e.lap_count : e.laps_completed) || 0) > 0 && e.elapsed_time && e.elapsed_time !== '-');
+    }
+
+    const leaderSecs = leader ? parseDashboardTimeToSeconds(leader.elapsed_time, leader.adjusted_seconds) : null;
+    const leaderLaps = leader ? (Number(leader.lap_count != null && leader.lap_count !== '-' ? leader.lap_count : leader.laps_completed) || 0) : 0;
+
+    combined.active.forEach(e => {
+        if (!leader || leaderSecs == null || leaderSecs >= 99999990) {
+            e.gap = '-';
+            return;
+        }
+
+        if (e.athlete_id === leader.athlete_id || (e.bib_number === leader.bib_number && e.category_name === leader.category_name)) {
+            e.gap = '-';
+            return;
+        }
+
+        if (clientRaceType === 'zamana_karsi') {
+            if (e.status === 'finished' && e.elapsed_time && e.elapsed_time !== '-') {
+                const athleteSecs = parseDashboardTimeToSeconds(e.elapsed_time, e.adjusted_seconds);
+                const diff = athleteSecs - leaderSecs;
+                e.gap = (diff <= 0.0001) ? '-' : formatDashboardGap(diff, true);
+            } else {
+                e.gap = '-';
+            }
+        } else if (clientRaceType === 'tek_gecis') {
+            if ((e.status === 'finished' || (e.lap_count && e.lap_count >= 1)) && e.elapsed_time && e.elapsed_time !== '-') {
+                const athleteSecs = parseDashboardTimeToSeconds(e.elapsed_time, e.adjusted_seconds);
+                const diff = athleteSecs - leaderSecs;
+                e.gap = (diff <= 0.0001) ? '-' : formatDashboardGap(diff, false);
+            } else {
+                e.gap = '-';
+            }
+        } else {
+            // Turlu Yarış
+            const athleteLaps = Number(e.lap_count != null && e.lap_count !== '-' ? e.lap_count : e.laps_completed) || 0;
+            const lapDeficit = leaderLaps - athleteLaps;
+            if (lapDeficit > 0) {
+                e.gap = (lapDeficit === 1) ? '-1 Lap' : `-${lapDeficit} Laps`;
+            } else {
+                const athleteSecs = parseDashboardTimeToSeconds(e.elapsed_time, e.adjusted_seconds);
+                if (athleteSecs < 99999990) {
+                    const diff = athleteSecs - leaderSecs;
+                    e.gap = (diff <= 0.0001) ? '-' : formatDashboardGap(diff, false);
+                } else {
+                    e.gap = '-';
+                }
+            }
+        }
+    });
+
+    // 4. Sort and format non-active tiers
+    combined.otl.forEach(e => { e.category_position = 'OTL'; e.gap = '-'; });
     combined.otl.sort((a, b) => {
         const tsA = a.otl_timestamp || 0;
         const tsB = b.otl_timestamp || 0;
@@ -693,10 +852,17 @@ function getCombinedAllCategoriesGroup() {
         return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
     });
 
-    combined.not_started.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
-    combined.dnf.sort((a, b) => (b.lap_count || 0) - (a.lap_count || 0));
+    combined.dnf.forEach(e => { e.category_position = 'DNF'; e.gap = '-'; });
+    combined.dnf.sort((a, b) => (Number(b.lap_count || b.laps_completed) || 0) - (Number(a.lap_count || a.laps_completed) || 0));
+
+    combined.dns.forEach(e => { e.category_position = 'DNS'; e.gap = '-'; });
     combined.dns.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    combined.dq.forEach(e => { e.category_position = 'DQ'; e.gap = '-'; });
     combined.dq.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    combined.not_started.forEach(e => { e.category_position = '-'; e.gap = '-'; });
+    combined.not_started.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
 
     return combined;
 }
@@ -910,7 +1076,6 @@ function positionTooltip(e) {
 }
 
 let dashboardCategoriesList = [];
-let activeSubcategoryTab = '__all__';
 let dashboardProjectConfig = null;
 
 async function loadDashboardCategories() {
@@ -948,92 +1113,84 @@ function renderCategoryTabs(categoryNames) {
     tabsBar.style.display = 'block';
     if (tabsActions) tabsActions.style.display = 'flex';
 
-    const hasSubcategories = Boolean(dashboardProjectConfig && dashboardProjectConfig.has_subcategories);
+    const hasSubcategories = Boolean(
+        (dashboardProjectConfig && dashboardProjectConfig.has_subcategories) ||
+        (window.activeProjectConfig && window.activeProjectConfig.has_subcategories) ||
+        (dashboardCategoriesList && dashboardCategoriesList.some(c => Array.isArray(c.subcategories) && c.subcategories.length > 0))
+    );
 
-    if (hasSubcategories) {
-        // ROW 1: Main categories ONLY (no __all__ in row 1)
-        if (activeCategoryTab === null || activeCategoryTab === undefined || activeCategoryTab === '__all__' || !categoryNames.includes(activeCategoryTab)) {
-            activeCategoryTab = categoryNames[0];
-        }
-
-        let tabsHtml = '';
-        categoryNames.forEach(catName => {
-            const isActive = catName === activeCategoryTab;
-            const catObj = dashboardCategoriesList.find(c => c.name === catName);
-            const color = catObj?.color || '#4f46e5';
-            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
-            tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${catName}">
-                <span class="tab-name">${catName}</span>
-                ${colorBarHtml}
-            </button>`;
-        });
-        tabsNav.innerHTML = tabsHtml;
-
-        // ROW 2: [Tüm Sporcular] + subcategories of selected main category
-        if (subtabsBar && subtabsNav) {
-            subtabsBar.style.display = 'block';
-            const currentCatObj = dashboardCategoriesList.find(c => c.name === activeCategoryTab);
-            const subList = (currentCatObj && Array.isArray(currentCatObj.subcategories)) ? currentCatObj.subcategories : [];
-
-            if (activeSubcategoryTab === null || activeSubcategoryTab === undefined) {
-                activeSubcategoryTab = '__all__';
-            } else if (activeSubcategoryTab !== '__all__' && !subList.some(s => s.name === activeSubcategoryTab || String(s.id) === String(activeSubcategoryTab))) {
-                activeSubcategoryTab = '__all__';
-            }
-
-            let subHtml = `<button type="button" class="category-tab ${activeSubcategoryTab === '__all__' ? 'active' : ''}" data-subcat="__all__">
-                <span class="tab-name">Tüm Sporcular</span>
-            </button>`;
-
-            subList.forEach(sub => {
-                const isSubActive = activeSubcategoryTab === sub.name || String(activeSubcategoryTab) === String(sub.id);
-                subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat="${escapeHtml(sub.name)}" data-subcat-id="${sub.id}">
-                    <span class="tab-name">${escapeHtml(sub.name)}</span>
-                </button>`;
-            });
-
-            subtabsNav.innerHTML = subHtml;
-
-            subtabsNav.querySelectorAll('.category-tab').forEach(btn => {
-                btn.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    selectSubcategoryTab(btn.dataset.subcat);
-                });
-            });
-        }
-    } else {
-        // Single row mode
-        if (subtabsBar) subtabsBar.style.display = 'none';
-
-        if (activeCategoryTab === null || activeCategoryTab === undefined) {
-            activeCategoryTab = categoryNames.length > 0 ? categoryNames[0] : '__all__';
-        } else if (activeCategoryTab === '__all__') {
-            activeCategoryTab = '__all__';
-        } else if (categoryNames.includes(activeCategoryTab)) {
-            // preserved
-        } else {
-            activeCategoryTab = categoryNames.length > 0 ? categoryNames[0] : '__all__';
-        }
-
-        let tabsHtml = `<button type="button" class="category-tab ${activeCategoryTab === '__all__' ? 'active' : ''}" data-category="__all__">
-            <span class="tab-name">Tüm Sporcular</span>
-        </button>`;
-
-        categoryNames.forEach(catName => {
-            const isActive = catName === activeCategoryTab;
-            const catObj = dashboardCategoriesList.find(c => c.name === catName);
-            const color = catObj?.color || '#4f46e5';
-            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
-            tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${catName}">
-                <span class="tab-name">${catName}</span>
-                ${colorBarHtml}
-            </button>`;
-        });
-
-        tabsNav.innerHTML = tabsHtml;
+    // Initial state / fallback validation: default to '__all__' (Global Tüm Sporcular)
+    if (activeCategoryTab === null || activeCategoryTab === undefined) {
+        activeCategoryTab = '__all__';
+    } else if (activeCategoryTab !== '__all__' && !categoryNames.some(cn => cn.toLowerCase() === activeCategoryTab.toLowerCase())) {
+        activeCategoryTab = '__all__';
     }
 
-    const allTabKeys = hasSubcategories ? categoryNames : ['__all__', ...categoryNames];
+    // ROW 1: [ Tüm Sporcular ] (Global) + [ Main Category 1 ] [ Main Category 2 ] ...
+    let tabsHtml = `<button type="button" class="category-tab ${activeCategoryTab === '__all__' ? 'active' : ''}" data-category="__all__">
+        <span class="tab-name">Tüm Sporcular</span>
+    </button>`;
+
+    categoryNames.forEach(catName => {
+        const isActive = catName.toLowerCase() === activeCategoryTab.toLowerCase();
+        const catObj = dashboardCategoriesList.find(c => c.name.toLowerCase() === catName.toLowerCase());
+        const color = catObj?.color || '#4f46e5';
+        const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
+        tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${escapeHtml(catName)}">
+            <span class="tab-name">${escapeHtml(catName)}</span>
+            ${colorBarHtml}
+        </button>`;
+    });
+
+    tabsNav.innerHTML = tabsHtml;
+
+    // ROW 2: Displayed ONLY when a specific Main Category is selected (not '__all__') and has subcategories
+    if (subtabsBar && subtabsNav) {
+        if (activeCategoryTab !== '__all__') {
+            const currentCatObj = dashboardCategoriesList.find(c => 
+                c.name.toLowerCase() === activeCategoryTab.toLowerCase() ||
+                String(c.id) === String(activeCategoryTab)
+            );
+            const subList = (currentCatObj && Array.isArray(currentCatObj.subcategories)) ? currentCatObj.subcategories : [];
+
+            if (subList.length === 0) {
+                subtabsBar.style.display = 'none';
+                activeSubcategoryTab = '__all__';
+            } else {
+                subtabsBar.style.display = 'block';
+
+                if (!activeSubcategoryTab || activeSubcategoryTab === '__all__' || !subList.some(s => s.name.toLowerCase() === String(activeSubcategoryTab).toLowerCase() || String(s.id) === String(activeSubcategoryTab))) {
+                    activeSubcategoryTab = '__all__';
+                }
+
+                let subHtml = `<button type="button" class="category-tab ${activeSubcategoryTab === '__all__' ? 'active' : ''}" data-subcat="__all__">
+                    <span class="tab-name">Tüm Sporcular</span>
+                </button>`;
+
+                subList.forEach(sub => {
+                    const isSubActive = String(activeSubcategoryTab).toLowerCase() === sub.name.toLowerCase() || String(activeSubcategoryTab) === String(sub.id);
+                    subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat="${escapeHtml(sub.name)}" data-subcat-id="${sub.id}">
+                        <span class="tab-name">${escapeHtml(sub.name)}</span>
+                    </button>`;
+                });
+
+                subtabsNav.innerHTML = subHtml;
+
+                subtabsNav.querySelectorAll('.category-tab').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        selectSubcategoryTab(btn.dataset.subcat, btn.dataset.subcatId);
+                    });
+                });
+            }
+        } else {
+            // Global '__all__' is active -> Row 2 is hidden
+            subtabsBar.style.display = 'none';
+            activeSubcategoryTab = '__all__';
+        }
+    }
+
+    const allTabKeys = ['__all__', ...categoryNames];
     const tooltipEl = document.getElementById('categoryTabTooltip');
 
     tabsNav.querySelectorAll('.category-tab').forEach(btn => {
@@ -1075,7 +1232,10 @@ function renderCategoryTabs(categoryNames) {
 function selectCategoryTab(catName) {
     if (activeCategoryTab === catName) return;
     activeCategoryTab = catName;
+    const catObj = (dashboardCategoriesList || []).find(c => (c.name || '').toLowerCase() === (catName || '').toLowerCase());
+    activeCategoryId = catObj ? catObj.id : null;
     activeSubcategoryTab = '__all__'; // Automatically resets row 2 to "Tüm Sporcular"
+    activeSubcategoryId = null;
 
     const container = document.getElementById('categoryBreakdownsContainer');
     if (container) {
@@ -1089,9 +1249,11 @@ function selectCategoryTab(catName) {
     }
 }
 
-function selectSubcategoryTab(subcatName) {
-    if (activeSubcategoryTab === subcatName) return;
+function selectSubcategoryTab(subcatName, subcatId = null) {
+    const parsedSubcatId = (subcatId != null && subcatId !== '') ? Number(subcatId) : null;
+    if (activeSubcategoryTab === subcatName && activeSubcategoryId === parsedSubcatId) return;
     activeSubcategoryTab = subcatName;
+    activeSubcategoryId = parsedSubcatId;
 
     const container = document.getElementById('categoryBreakdownsContainer');
     if (container) {
@@ -1129,17 +1291,6 @@ function navigateCategory(direction) {
             }
         }, 70);
     }
-}
-
-function filterGroupDataBySubcategory(group, subcat) {
-    if (!group || !subcat || subcat === '__all__') return group;
-    const res = {};
-    ['active', 'not_started', 'otl', 'dnf', 'dns', 'dq'].forEach(bucket => {
-        res[bucket] = (group[bucket] || []).filter(a => {
-            return a.subcategory_name === subcat || String(a.subcategory_id) === String(subcat);
-        });
-    });
-    return res;
 }
 
 function renderDashboardView(resetScroll = false) {
@@ -1182,15 +1333,30 @@ function renderDashboardView(resetScroll = false) {
 
     if (container) {
         if (activeCategoryTab === '__all__') {
-            container.innerHTML = renderCategoryTable('__all__', getCombinedAllCategoriesGroup());
-        } else if (latestBoard[activeCategoryTab]) {
-            const rawGroup = latestBoard[activeCategoryTab];
-            const displayGroup = (dashboardProjectConfig && dashboardProjectConfig.has_subcategories && activeSubcategoryTab !== '__all__')
-                ? filterGroupDataBySubcategory(rawGroup, activeSubcategoryTab)
-                : rawGroup;
-            container.innerHTML = renderCategoryTable(activeCategoryTab, displayGroup);
+            const globalGroup = getCalculatedScopeGroup('global');
+            container.innerHTML = renderCategoryTable('__all__', globalGroup);
         } else {
-            container.innerHTML = '<p class="text-muted">Bu kategoride gösterilecek veri yok.</p>';
+            const catObj = (dashboardCategoriesList || []).find(c => 
+                (c.name || '').toLowerCase() === (activeCategoryTab || '').toLowerCase() ||
+                String(c.id) === String(activeCategoryTab)
+            );
+            const catName = catObj ? catObj.name : activeCategoryTab;
+            const catId = catObj ? catObj.id : activeCategoryId;
+            const hasSubcats = Boolean(
+                (dashboardProjectConfig && dashboardProjectConfig.has_subcategories) ||
+                (window.activeProjectConfig && window.activeProjectConfig.has_subcategories) ||
+                (catObj && Array.isArray(catObj.subcategories) && catObj.subcategories.length > 0)
+            );
+
+            if (hasSubcats && activeSubcategoryTab && activeSubcategoryTab !== '__all__') {
+                const subcatGroup = getCalculatedScopeGroup('subcategory', catName, catId, activeSubcategoryTab, activeSubcategoryId);
+                container.innerHTML = renderCategoryTable(catName, subcatGroup);
+            } else if (latestBoard[catName] || catObj) {
+                const mainCatGroup = getCalculatedScopeGroup('category', catName, catId, null, null);
+                container.innerHTML = renderCategoryTable(catName, mainCatGroup);
+            } else {
+                container.innerHTML = '<p class="text-muted">Bu kategoride gösterilecek veri yok.</p>';
+            }
         }
         if (window.ColumnManager) {
             window.ColumnManager.attachTableListeners(container, 'race', () => renderDashboardView(true));

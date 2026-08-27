@@ -9,8 +9,10 @@ let activeCategories = [];
 // Single Source of Truth for Results Filter State
 const resultsFilterState = {
     viewMode: 'category', // 'category', 'overall', 'team', 'fastest'
-    categoryName: null,   // null = uninitialized (picks first category on load), '' = Genel Sıralama, 'Name' = specific category
+    categoryName: '',     // '' = Global Tüm Sporcular (Overall / all athletes), 'Name' = specific category
+    categoryId: null,
     subcategoryName: null,// null = all subcategories in category, 'Name' = specific subcategory
+    subcategoryId: null,
     team: ''              // Team name (or '' for all)
 };
 
@@ -47,6 +49,7 @@ async function loadRaceType() {
     const projectData = await api('/api/project');
     if (projectData && projectData.active) {
         activeProjectConfig = projectData.active;
+        window.activeProjectConfig = projectData.active;
         isLapRace = activeProjectConfig.is_lap_race !== false;
     }
     const cats = await api('/api/categories');
@@ -88,23 +91,77 @@ function formatWholeSecs(totalSeconds) {
     return str;
 }
 
+function parseTimeToSeconds(timeStr, adjustedSeconds = null) {
+    if (typeof adjustedSeconds === 'number' && adjustedSeconds > 0) {
+        return adjustedSeconds;
+    }
+    if (!timeStr || timeStr === '-' || timeStr === '') return 99999999;
+    let str = String(timeStr).trim();
+    if (str.startsWith('+')) str = str.substring(1).trim();
+    let hours = 0;
+    if (str.includes('h')) {
+        const parts = str.split('h');
+        hours = parseFloat(parts[0]) || 0;
+        str = parts[1] || '';
+    }
+    if (str.includes("'") || str.includes('"')) {
+        let minutes = 0, seconds = 0, ms = 0;
+        if (str.includes("'")) {
+            const mParts = str.split("'");
+            minutes = parseFloat(mParts[0]) || 0;
+            str = mParts[1] || '';
+        }
+        if (str.includes('"')) {
+            const secParts = str.split('"');
+            seconds = parseFloat(secParts[0]) || 0;
+            if (secParts[1] && secParts[1].startsWith('.')) {
+                ms = parseFloat(secParts[1]) || 0;
+            }
+        } else if (str) {
+            seconds = parseFloat(str) || 0;
+        }
+        return hours * 3600 + minutes * 60 + seconds + ms;
+    }
+    if (str.includes(':')) {
+        const parts = str.split(':').map(Number);
+        let secAcc = 0.0;
+        for (const part of parts) {
+            if (!isNaN(part)) secAcc = secAcc * 60 + part;
+        }
+        return hours * 3600 + secAcc;
+    }
+    const parsed = parseFloat(str);
+    return isNaN(parsed) ? 99999999 : parsed;
+}
+
 function formatGapSecs(gapSeconds) {
     if (gapSeconds == null || isNaN(gapSeconds) || gapSeconds <= 0.0001) return '-';
-    const hrs = Math.floor(gapSeconds / 3600);
-    const mins = Math.floor((gapSeconds % 3600) / 60);
-    const secs = Math.floor(gapSeconds % 60);
-    const ms = Math.round((gapSeconds - Math.floor(gapSeconds)) * 1000);
+    gapSeconds = Math.max(0.0, Number(gapSeconds) || 0.0);
+    const isTT = Boolean(activeProjectConfig?.is_time_trial || window.currentRaceType === 'zamana_karsi');
     const pad = (num, size = 2) => String(num).padStart(size, '0');
-    let str = '+';
-    if (hrs > 0) {
-        str += `${hrs}h${pad(mins)}'${pad(secs)}"`;
+    
+    if (isTT) {
+        let totalMs = Math.round(gapSeconds * 1000);
+        let ms = totalMs % 1000;
+        let totalSecs = Math.floor(totalMs / 1000);
+        let hrs = Math.floor(totalSecs / 3600);
+        let mins = Math.floor((totalSecs % 3600) / 60);
+        let secs = totalSecs % 60;
+        if (hrs > 0) {
+            return `+${hrs}h${pad(mins)}'${pad(secs)}".${pad(ms, 3)}`;
+        }
+        return `+${pad(mins)}'${pad(secs)}".${pad(ms, 3)}`;
     } else {
-        str += `${pad(mins)}'${pad(secs)}"`;
+        let wholeSeconds = Math.round(gapSeconds);
+        let hrs = Math.floor(wholeSeconds / 3600);
+        let rem = wholeSeconds % 3600;
+        let mins = Math.floor(rem / 60);
+        let secs = rem % 60;
+        if (hrs > 0) {
+            return `+${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+        }
+        return `+${pad(mins)}:${pad(secs)}`;
     }
-    if (ms > 0 || isLapRace === false || activeProjectConfig?.is_time_trial) {
-        str += `.${pad(ms, 3)}`;
-    }
-    return str;
 }
 
 function lapsHeader() {
@@ -194,7 +251,7 @@ function updateCategoryDropdown(categories) {
     const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
     const sortedCategories = Array.from(new Set(categories)).filter(Boolean);
 
-    let html = hasSubcats ? '' : '<option value="">Genel Sıralama</option>';
+    let html = '<option value="">Tüm Sporcular</option>';
 
     sortedCategories.forEach(catName => {
         const catObj = (activeCategories || []).find(c => c.name === catName);
@@ -218,7 +275,7 @@ function updateCategoryDropdown(categories) {
         } else if (resultsFilterState.categoryName) {
             catSelect.value = `cat_${resultsFilterState.categoryName}`;
         } else {
-            catSelect.value = sortedCategories.length > 0 ? `cat_${sortedCategories[0]}` : '';
+            catSelect.value = '';
         }
     } else {
         catSelect.value = resultsFilterState.categoryName || '';
@@ -240,104 +297,81 @@ function updateCategoryTabsNav(categories) {
         return { name: catName, color: catObj?.color || '#4f46e5' };
     });
 
-    if (hasSubcats) {
-        // ROW 1: Main Categories
-        const currentJson = JSON.stringify({ mode: 'hierarchical', tabs: tabsWithColors, active: resultsFilterState.categoryName });
-        if (currentJson !== lastTabsJson) {
-            lastTabsJson = currentJson;
-            let html = '';
-            tabsWithColors.forEach(item => {
-                const isActive = item.name === resultsFilterState.categoryName;
-                const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${item.color};"></span>`;
-                html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${item.name}">
-                    <span class="tab-name">${item.name}</span>
-                    ${colorBarHtml}
-                </button>`;
-            });
-            wrapper.innerHTML = html;
-        } else {
-            wrapper.querySelectorAll('.category-tab').forEach(btn => {
-                const catName = btn.dataset.category || '';
-                if (catName === resultsFilterState.categoryName) {
-                    btn.classList.add('active');
-                } else {
-                    btn.classList.remove('active');
-                }
-            });
-        }
+    // ROW 1: [ Tüm Sporcular ] (Global) + [ Main Category 1 ] [ Main Category 2 ] ...
+    const currentJson = JSON.stringify({ tabs: tabsWithColors, active: resultsFilterState.categoryName });
+    if (currentJson !== lastTabsJson) {
+        lastTabsJson = currentJson;
+        let html = `<button type="button" class="category-tab ${!resultsFilterState.categoryName ? 'active' : ''}" data-category="">
+            <span class="tab-name">Tüm Sporcular</span>
+        </button>`;
 
-        // ROW 2: [Tüm Sporcular] + subcategories of currently selected main category
-        if (subtabsBar && subWrapper) {
-            subtabsBar.style.display = (resultsFilterState.viewMode === 'category') ? 'block' : 'none';
+        tabsWithColors.forEach(item => {
+            const isActive = item.name === resultsFilterState.categoryName;
+            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${item.color};"></span>`;
+            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${escapeHtml(item.name)}">
+                <span class="tab-name">${escapeHtml(item.name)}</span>
+                ${colorBarHtml}
+            </button>`;
+        });
+        wrapper.innerHTML = html;
+    } else {
+        wrapper.querySelectorAll('.category-tab').forEach(btn => {
+            const catName = btn.dataset.category || '';
+            if (catName === (resultsFilterState.categoryName || '')) {
+                btn.classList.add('active');
+            } else {
+                btn.classList.remove('active');
+            }
+        });
+    }
+
+    // ROW 2: Displayed ONLY when subcategories enabled AND a specific Main Category is selected in category view
+    if (subtabsBar && subWrapper) {
+        if (hasSubcats && resultsFilterState.categoryName && resultsFilterState.viewMode === 'category') {
             const currentCatObj = (activeCategories || []).find(c => c.name === resultsFilterState.categoryName);
             const subList = (currentCatObj && Array.isArray(currentCatObj.subcategories)) ? currentCatObj.subcategories : [];
 
-            // If selected subcategory no longer exists in current category, reset to null (Tüm Sporcular)
-            if (resultsFilterState.subcategoryName && !subList.some(s => s.name === resultsFilterState.subcategoryName)) {
+            if (subList.length === 0) {
+                subtabsBar.style.display = 'none';
                 resultsFilterState.subcategoryName = null;
-            }
-
-            const currentSubJson = JSON.stringify({ parent: resultsFilterState.categoryName, subs: subList, active: resultsFilterState.subcategoryName });
-            if (currentSubJson !== lastSubtabsJson) {
-                lastSubtabsJson = currentSubJson;
-                let subHtml = `<button type="button" class="category-tab ${!resultsFilterState.subcategoryName ? 'active' : ''}" data-subcat="__all__">
-                    <span class="tab-name">Tüm Sporcular</span>
-                </button>`;
-
-                subList.forEach(sub => {
-                    const isSubActive = resultsFilterState.subcategoryName === sub.name;
-                    subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat="${escapeHtml(sub.name)}" data-subcat-id="${sub.id}">
-                        <span class="tab-name">${escapeHtml(sub.name)}</span>
-                    </button>`;
-                });
-
-                subWrapper.innerHTML = subHtml;
             } else {
-                subWrapper.querySelectorAll('.category-tab').forEach(btn => {
-                    const subName = btn.dataset.subcat;
-                    if (subName === '__all__' && !resultsFilterState.subcategoryName) {
-                        btn.classList.add('active');
-                    } else if (subName && subName === resultsFilterState.subcategoryName) {
-                        btn.classList.add('active');
-                    } else {
-                        btn.classList.remove('active');
-                    }
-                });
-            }
-        }
-    } else {
-        // Flat mode
-        if (subtabsBar) subtabsBar.style.display = 'none';
+                subtabsBar.style.display = 'block';
 
-        const currentJson = JSON.stringify({ mode: 'flat', tabs: tabsWithColors, active: resultsFilterState.categoryName });
-        if (currentJson !== lastTabsJson) {
-            lastTabsJson = currentJson;
-
-            let html = `<button type="button" class="category-tab ${!resultsFilterState.categoryName && !resultsFilterState.subcategoryName ? 'active' : ''}" data-category="">
-                <span class="tab-name">Genel Sıralama</span>
-            </button>`;
-
-            tabsWithColors.forEach(item => {
-                const isActive = item.name === resultsFilterState.categoryName && !resultsFilterState.subcategoryName;
-                const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${item.color};"></span>`;
-                html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${item.name}">
-                    <span class="tab-name">${item.name}</span>
-                    ${colorBarHtml}
-                </button>`;
-            });
-
-            wrapper.innerHTML = html;
-        } else {
-            wrapper.querySelectorAll('.category-tab').forEach(btn => {
-                const catName = btn.dataset.category || '';
-                if (catName === resultsFilterState.categoryName && !resultsFilterState.subcategoryName) {
-                    btn.classList.add('active');
-                } else if (!catName && !resultsFilterState.categoryName && !resultsFilterState.subcategoryName) {
-                    btn.classList.add('active');
-                } else {
-                    btn.classList.remove('active');
+                // If selected subcategory no longer exists in current category, reset to null (Tüm Sporcular)
+                if (resultsFilterState.subcategoryName && !subList.some(s => s.name === resultsFilterState.subcategoryName)) {
+                    resultsFilterState.subcategoryName = null;
                 }
-            });
+
+                const currentSubJson = JSON.stringify({ parent: resultsFilterState.categoryName, subs: subList, active: resultsFilterState.subcategoryName });
+                if (currentSubJson !== lastSubtabsJson) {
+                    lastSubtabsJson = currentSubJson;
+                    let subHtml = `<button type="button" class="category-tab ${!resultsFilterState.subcategoryName ? 'active' : ''}" data-subcat="__all__">
+                        <span class="tab-name">Tüm Sporcular</span>
+                    </button>`;
+
+                    subList.forEach(sub => {
+                        const isSubActive = resultsFilterState.subcategoryName === sub.name;
+                        subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat="${escapeHtml(sub.name)}" data-subcat-id="${sub.id}">
+                            <span class="tab-name">${escapeHtml(sub.name)}</span>
+                        </button>`;
+                    });
+
+                    subWrapper.innerHTML = subHtml;
+                } else {
+                    subWrapper.querySelectorAll('.category-tab').forEach(btn => {
+                        const subName = btn.dataset.subcat;
+                        if (subName === '__all__' && !resultsFilterState.subcategoryName) {
+                            btn.classList.add('active');
+                        } else if (subName && subName === resultsFilterState.subcategoryName) {
+                            btn.classList.add('active');
+                        } else {
+                            btn.classList.remove('active');
+                        }
+                    });
+                }
+            }
+        } else {
+            subtabsBar.style.display = 'none';
         }
     }
 }
@@ -364,11 +398,15 @@ function updateTeamDropdown(teamsList) {
 function filterRows(rows) {
     if (!rows) return [];
     return rows.filter(r => {
-        if (resultsFilterState.categoryName && r.category_name && r.category_name !== resultsFilterState.categoryName) {
-            return false;
+        if (resultsFilterState.categoryName) {
+            const matchesCat = (resultsFilterState.categoryId && r.category_id && Number(r.category_id) === Number(resultsFilterState.categoryId)) ||
+                (r.category_name && r.category_name.toLowerCase() === resultsFilterState.categoryName.toLowerCase());
+            if (!matchesCat) return false;
         }
-        if (resultsFilterState.subcategoryName && (r.subcategory_name || '') !== resultsFilterState.subcategoryName) {
-            return false;
+        if (resultsFilterState.subcategoryName) {
+            const matchesSub = (resultsFilterState.subcategoryId && r.subcategory_id && Number(r.subcategory_id) === Number(resultsFilterState.subcategoryId)) ||
+                (r.subcategory_name && r.subcategory_name.trim().toLowerCase() === resultsFilterState.subcategoryName.trim().toLowerCase());
+            if (!matchesSub) return false;
         }
         if (resultsFilterState.team && (r.team || '').trim().toLowerCase() !== resultsFilterState.team.toLowerCase()) {
             return false;
@@ -377,8 +415,171 @@ function filterRows(rows) {
     });
 }
 
+function recalculateScopeResults(rawRows, scope = 'category') {
+    if (!rawRows || rawRows.length === 0) return [];
+
+    const isTT = Boolean(activeProjectConfig?.is_time_trial || window.currentRaceType === 'zamana_karsi');
+    const isLap = (window.currentRaceType === 'turlu' || isLapRace !== false) && !isTT;
+    const isSinglePass = window.currentRaceType === 'tek_gecis' || activeProjectConfig?.race_type === 'tek_gecis';
+
+    const activeList = [];
+    const otlList = [];
+    const dnfList = [];
+    const dnsList = [];
+    const dqList = [];
+    const notStartedList = [];
+
+    rawRows.forEach(r => {
+        const s = String(r.status || '').toLowerCase();
+        if (s === 'otl') {
+            otlList.push(r);
+        } else if (s === 'dnf') {
+            dnfList.push(r);
+        } else if (s === 'dns') {
+            dnsList.push(r);
+        } else if (s === 'dq') {
+            dqList.push(r);
+        } else if (s === 'not_started' || (s === 'registered' && (!r.adjusted_seconds || r.adjusted_seconds <= 0) && (!r.laps_completed || r.laps_completed <= 0) && (!r.adjusted_time || r.adjusted_time === '-'))) {
+            notStartedList.push(r);
+        } else {
+            activeList.push(r);
+        }
+    });
+
+    // 1. Sort active list according to race rules
+    if (isTT) {
+        activeList.sort((a, b) => {
+            const aFin = a.status === 'finished' && a.adjusted_time && a.adjusted_time !== '-';
+            const bFin = b.status === 'finished' && b.adjusted_time && b.adjusted_time !== '-';
+            if (aFin && !bFin) return -1;
+            if (!aFin && bFin) return 1;
+            if (aFin && bFin) {
+                return parseTimeToSeconds(a.adjusted_time, a.adjusted_seconds) - parseTimeToSeconds(b.adjusted_time, b.adjusted_seconds);
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+        });
+    } else if (isSinglePass) {
+        activeList.sort((a, b) => {
+            const aFin = (a.status === 'finished' || (a.laps_completed && a.laps_completed >= 1)) && a.adjusted_time && a.adjusted_time !== '-';
+            const bFin = (b.status === 'finished' || (b.laps_completed && b.laps_completed >= 1)) && b.adjusted_time && b.adjusted_time !== '-';
+            if (aFin && !bFin) return -1;
+            if (!aFin && bFin) return 1;
+            if (aFin && bFin) {
+                return parseTimeToSeconds(a.adjusted_time, a.adjusted_seconds) - parseTimeToSeconds(b.adjusted_time, b.adjusted_seconds);
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+        });
+    } else {
+        // Turlu Yarış
+        activeList.sort((a, b) => {
+            const lapsA = Number(a.laps_completed != null ? a.laps_completed : a.lap_count) || 0;
+            const lapsB = Number(b.laps_completed != null ? b.laps_completed : b.lap_count) || 0;
+            if (lapsB !== lapsA) {
+                return lapsB - lapsA;
+            }
+            const timeA = parseTimeToSeconds(a.adjusted_time, a.adjusted_seconds);
+            const timeB = parseTimeToSeconds(b.adjusted_time, b.adjusted_seconds);
+            if (timeA !== timeB) {
+                return timeA - timeB;
+            }
+            return (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0);
+        });
+    }
+
+    // 2. Find scope leader
+    let leader = null;
+    if (isTT) {
+        leader = activeList.find(e => e.status === 'finished' && e.adjusted_time && e.adjusted_time !== '-');
+    } else if (isSinglePass) {
+        leader = activeList.find(e => (e.status === 'finished' || (e.laps_completed && e.laps_completed >= 1)) && e.adjusted_time && e.adjusted_time !== '-');
+    } else {
+        leader = activeList.find(e => (Number(e.laps_completed != null ? e.laps_completed : e.lap_count) || 0) > 0 && e.adjusted_time && e.adjusted_time !== '-');
+    }
+
+    const leaderSecs = leader ? parseTimeToSeconds(leader.adjusted_time, leader.adjusted_seconds) : null;
+    const leaderLaps = leader ? (Number(leader.laps_completed != null ? leader.laps_completed : leader.lap_count) || 0) : 0;
+
+    // 3. Assign Rank (Sıra) and Fark (Gap)
+    let currentRank = 1;
+    const processedActive = activeList.map(r => {
+        let position = '-';
+        let gap = '-';
+        let adjTime = r.adjusted_time;
+
+        if (isTT) {
+            if (r.status === 'finished' && r.adjusted_time && r.adjusted_time !== '-') {
+                position = currentRank++;
+                if (leader && leaderSecs != null && (r.athlete_id !== leader.athlete_id && r.bib_number !== leader.bib_number)) {
+                    const athleteSecs = parseTimeToSeconds(r.adjusted_time, r.adjusted_seconds);
+                    const diff = athleteSecs - leaderSecs;
+                    gap = (diff <= 0.0001) ? '-' : formatGapSecs(diff);
+                }
+            }
+        } else if (isSinglePass) {
+            position = currentRank++;
+            if (leader && leaderSecs != null && (r.athlete_id !== leader.athlete_id && r.bib_number !== leader.bib_number)) {
+                if ((r.status === 'finished' || (r.laps_completed && r.laps_completed >= 1)) && r.adjusted_time && r.adjusted_time !== '-') {
+                    const athleteSecs = parseTimeToSeconds(r.adjusted_time, r.adjusted_seconds);
+                    const diff = athleteSecs - leaderSecs;
+                    gap = (diff <= 0.0001) ? '-' : formatGapSecs(diff);
+                }
+            }
+        } else {
+            // Turlu Yarış
+            position = currentRank++;
+            if (leader && leaderSecs != null && (r.athlete_id !== leader.athlete_id && r.bib_number !== leader.bib_number)) {
+                const athleteLaps = Number(r.laps_completed != null ? r.laps_completed : r.lap_count) || 0;
+                const lapDeficit = leaderLaps - athleteLaps;
+                if (lapDeficit > 0) {
+                    gap = (lapDeficit === 1) ? '-1 Lap' : `-${lapDeficit} Laps`;
+                    adjTime = '-';
+                } else {
+                    const athleteSecs = parseTimeToSeconds(r.adjusted_time, r.adjusted_seconds);
+                    if (athleteSecs < 99999990) {
+                        const diff = athleteSecs - leaderSecs;
+                        gap = (diff <= 0.0001) ? '-' : formatGapSecs(diff);
+                    }
+                }
+            }
+        }
+
+        return {
+            ...r,
+            position,
+            gap,
+            adjusted_time: adjTime
+        };
+    });
+
+    // 4. Non-active tiers
+    const processedOtl = otlList.map(r => ({ ...r, position: 'OTL', gap: '-', adjusted_time: '-' }));
+    processedOtl.sort((a, b) => (b.otl_timestamp || 0) - (a.otl_timestamp || 0));
+
+    const processedDnf = dnfList.map(r => ({ ...r, position: 'DNF', gap: '-', adjusted_time: '-' }));
+    processedDnf.sort((a, b) => (Number(b.laps_completed || b.lap_count) || 0) - (Number(a.laps_completed || a.lap_count) || 0));
+
+    const processedDns = dnsList.map(r => ({ ...r, position: 'DNS', gap: '-', adjusted_time: '-' }));
+    processedDns.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    const processedDq = dqList.map(r => ({ ...r, position: 'DQ', gap: '-', adjusted_time: '-' }));
+    processedDq.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    const processedNotStarted = notStartedList.map(r => ({ ...r, position: '-', gap: '-', adjusted_time: '-' }));
+    processedNotStarted.sort((a, b) => (Number(a.bib_number) || 0) - (Number(b.bib_number) || 0));
+
+    return [
+        ...processedActive,
+        ...processedOtl,
+        ...processedDnf,
+        ...processedDq,
+        ...processedDns,
+        ...processedNotStarted
+    ];
+}
+
 function renderOverallTable(data) {
-    const rows = filterRows(data);
+    let rows = filterRows(data);
+    rows = recalculateScopeResults(rows, 'global');
     let html = renderResultsHeaderBox(null, rows);
 
     const layout = window.ColumnManager ? window.ColumnManager.getLayout('results') : [];
@@ -528,75 +729,10 @@ function renderOverallTable(data) {
     return html;
 }
 
-function recalculateSubcategoryView(rows) {
-    if (!rows || rows.length === 0) return [];
-    if (!resultsFilterState.subcategoryName) return rows;
-
-    const isLap = (window.currentRaceType === 'turlu' || isLapRace !== false);
-    const finishers = rows.filter(r => !['dnf', 'dns', 'dq', 'otl', 'not_started'].includes(String(r.status || '').toLowerCase()));
-    
-    // Find leader in this subcategory
-    const leader = finishers.find(r => (typeof r.adjusted_seconds === 'number' && r.adjusted_seconds > 0) || (r.adjusted_time && r.adjusted_time !== '-'));
-    
-    let currentRank = 1;
-    return rows.map(r => {
-        const s = String(r.status || '').toLowerCase();
-        const isNonFinisher = ['dnf', 'dns', 'dq'].includes(s);
-        const isOtl = (s === 'otl');
-        const isNotStarted = (s === 'not_started' || (s === 'registered' && (!r.adjusted_seconds || r.adjusted_seconds <= 0) && (!r.laps_completed || r.laps_completed <= 0)));
-        
-        if (isNonFinisher || isNotStarted) {
-            return {
-                ...r,
-                position: isNonFinisher ? s.toUpperCase() : '-',
-                gap: '-',
-                adjusted_time: '-',
-                avg_speed: '',
-                avg_speed_kmh: null,
-                avg_speed_str: '-'
-            };
-        }
-        if (isOtl) {
-            return { ...r, position: 'OTL', gap: '-', adjusted_time: '-', avg_speed: '', avg_speed_kmh: null, avg_speed_str: '-' };
-        }
-        
-        const myRank = currentRank++;
-        let gap = '-';
-        let adjTime = r.adjusted_time;
-        let avgSpd = r.avg_speed;
-        let avgSpdKmh = r.avg_speed_kmh;
-        let avgSpdStr = r.avg_speed_str;
-
-        if (leader) {
-            const leaderLaps = Number(leader.laps_completed) || 0;
-            const entryLaps = Number(r.laps_completed) || 0;
-
-            if (isLap && leaderLaps > 0 && entryLaps > 0 && leaderLaps > entryLaps) {
-                const deficit = leaderLaps - entryLaps;
-                gap = deficit === 1 ? '-1 Lap' : `-${deficit} Laps`;
-                adjTime = '-';
-            } else if (typeof r.adjusted_seconds === 'number' && typeof leader.adjusted_seconds === 'number' && r.adjusted_seconds > 0 && leader.adjusted_seconds > 0) {
-                const diff = r.adjusted_seconds - leader.adjusted_seconds;
-                gap = diff <= 0.0001 ? '-' : formatGapSecs(diff);
-            }
-        }
-        return {
-            ...r,
-            position: myRank,
-            gap,
-            adjusted_time: adjTime,
-            avg_speed: avgSpd,
-            avg_speed_kmh: avgSpdKmh,
-            avg_speed_str: avgSpdStr
-        };
-    });
-}
-
 function renderSingleCategoryTable(categoryName, rawRows, counts) {
     let rows = filterRows(rawRows);
-    if (resultsFilterState.subcategoryName) {
-        rows = recalculateSubcategoryView(rows);
-    }
+    const scope = resultsFilterState.subcategoryName ? 'subcategory' : 'category';
+    rows = recalculateScopeResults(rows, scope);
     const categoryObj = activeCategories.find(c => c.name.toLowerCase() === categoryName.toLowerCase());
 
     let html = renderResultsHeaderBox(categoryObj, rows);
@@ -981,18 +1117,10 @@ async function loadAndRenderResults() {
                 ...definedCatNames,
                 ...dataCatNames.filter(k => !definedCatNames.includes(k))
             ];
-            // First time opening Sonuçlar: select the first category.
-            // Subsequent updates: preserve whatever category or Genel Sıralama ('') the user selected.
-            if (resultsFilterState.categoryName === null || resultsFilterState.categoryName === undefined) {
-                resultsFilterState.categoryName = categories.length > 0 ? categories[0] : '';
-            } else if (resultsFilterState.categoryName === '') {
-                // User selected Genel Sıralama: PRESERVED
+            // Initial load or invalid selection defaults to '' (Global Tüm Sporcular)
+            if (!resultsFilterState.categoryName || !categories.includes(resultsFilterState.categoryName)) {
                 resultsFilterState.categoryName = '';
-            } else if (categories.includes(resultsFilterState.categoryName)) {
-                // User selected specific category: PRESERVED
-            } else {
-                // Previously selected category no longer exists: fallback
-                resultsFilterState.categoryName = categories.length > 0 ? categories[0] : '';
+                resultsFilterState.subcategoryName = null;
             }
             updateCategoryDropdown(categories);
             updateCategoryTabsNav(categories);
@@ -1069,18 +1197,10 @@ async function loadAndRenderResults() {
             ...dataCatNames.filter(k => !definedCatNames.includes(k))
         ];
 
-        // First time opening Sonuçlar: select the first category.
-        // Subsequent updates: preserve whatever category or Genel Sıralama ('') the user selected.
-        if (resultsFilterState.categoryName === null || resultsFilterState.categoryName === undefined) {
-            resultsFilterState.categoryName = categories.length > 0 ? categories[0] : '';
-        } else if (resultsFilterState.categoryName === '') {
-            // User selected Genel Sıralama: PRESERVED
+        // Initial load or invalid selection defaults to '' (Global Tüm Sporcular)
+        if (!resultsFilterState.categoryName || !categories.includes(resultsFilterState.categoryName)) {
             resultsFilterState.categoryName = '';
-        } else if (categories.includes(resultsFilterState.categoryName)) {
-            // User selected specific category: PRESERVED
-        } else {
-            // Previously selected category no longer exists: fallback
-            resultsFilterState.categoryName = categories.length > 0 ? categories[0] : '';
+            resultsFilterState.subcategoryName = null;
         }
 
         updateCategoryDropdown(categories);
@@ -1495,15 +1615,29 @@ async function openPodiumModal() {
         ? activeProjectConfig.name.trim() 
         : 'YARIŞ';
 
-    // 3. Collect valid categories (preserving race defined order, excluding artificial "Genel")
-    const definedCatNames = (activeCategories || []).map(c => c.name);
-    const resultsCatNames = Object.keys(categoryResults || {});
-    const validCategories = [
-        ...definedCatNames,
-        ...resultsCatNames.filter(k => !definedCatNames.includes(k))
-    ].filter(Boolean);
+    // 3. Collect valid categories & detect subcategories
+    const hasSubcategories = Boolean(
+        (activeProjectConfig && activeProjectConfig.has_subcategories) ||
+        (window.activeProjectConfig && window.activeProjectConfig.has_subcategories) ||
+        (activeCategories && activeCategories.some(c => Array.isArray(c.subcategories) && c.subcategories.length > 0))
+    );
 
-    if (validCategories.length === 0) {
+    const definedCats = Array.isArray(activeCategories) ? [...activeCategories] : [];
+    const resultsCatNames = Object.keys(categoryResults || {});
+    resultsCatNames.forEach(k => {
+        if (!definedCats.some(c => c.name.toLowerCase() === k.toLowerCase())) {
+            definedCats.push({
+                id: 'cat_' + k,
+                name: k,
+                color: '#3b82f6',
+                subcategories: []
+            });
+        }
+    });
+
+    const mainCategories = definedCats.filter(c => Boolean(c.name));
+
+    if (mainCategories.length === 0) {
         if (window.dialogs) {
             await dialogs.alert('Podyum için tanımlı bir kategori bulunamadı.', 'Podyum');
         } else {
@@ -1512,38 +1646,149 @@ async function openPodiumModal() {
         return;
     }
 
-    // Currently selected category on Results page
-    const currentSelectedCat = (resultsFilterState.categoryName && validCategories.includes(resultsFilterState.categoryName))
-        ? resultsFilterState.categoryName
-        : validCategories[0];
-
     // Remove any existing overlay
     const existing = document.getElementById('podiumModalOverlay');
     if (existing && existing.parentNode) {
         existing.parentNode.removeChild(existing);
     }
 
-    // State for the podium view inside modal
-    let selectedPodiumMode = (resultsFilterState.categoryName && validCategories.includes(resultsFilterState.categoryName))
-        ? currentSelectedCat
-        : '__all__'; // '__all__' = Tüm Kategoriler, '__selected__' = Seçili Kategori, or specific Category Name
+    // Determine initial selection based on Results page filter state
+    let selectedMainCat = '__all__';
+    let selectedSubcat = '__all_athletes__';
+
+    if (resultsFilterState.categoryName) {
+        const matchedCat = mainCategories.find(c => c.name.toLowerCase() === resultsFilterState.categoryName.toLowerCase());
+        if (matchedCat) {
+            selectedMainCat = matchedCat.name;
+            if (hasSubcategories && resultsFilterState.subcategoryName) {
+                const matchedSub = (matchedCat.subcategories || []).find(s => s.name.toLowerCase() === resultsFilterState.subcategoryName.toLowerCase());
+                if (matchedSub) {
+                    selectedSubcat = matchedSub.name;
+                }
+            }
+        }
+    }
 
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay dialog-overlay active';
     overlay.id = 'podiumModalOverlay';
 
-    function renderPodiumCategoryBlock(catName) {
-        const catRows = categoryResults[catName] || [];
-        const top3 = getPodiumAthletesForCategory(catRows);
-        const catObj = (activeCategories || []).find(c => c.name === catName);
-        const catColor = catObj?.color || '#3b82f6';
+    function getPodiumDataForBlock(mainCatObj, subcatObj = null) {
+        const catRows = categoryResults[mainCatObj.name] || [];
+        let targetRows = catRows;
 
-        let html = `
-        <div class="podium-category-block" data-category="${escapeHtml(catName)}">
+        if (subcatObj) {
+            targetRows = catRows.filter(r => {
+                if (subcatObj.id != null && r.subcategory_id != null) {
+                    return Number(r.subcategory_id) === Number(subcatObj.id);
+                }
+                if (r.subcategory_name && subcatObj.name) {
+                    return r.subcategory_name.trim().toLowerCase() === subcatObj.name.trim().toLowerCase();
+                }
+                return false;
+            });
+            targetRows = recalculateScopeResults(targetRows, 'subcategory');
+        } else {
+            targetRows = recalculateScopeResults(targetRows, 'category');
+        }
+
+        const top3 = getPodiumAthletesForCategory(targetRows);
+        return {
+            mainCategoryName: mainCatObj.name,
+            mainCategoryId: mainCatObj.id,
+            subcategoryName: subcatObj ? subcatObj.name : null,
+            subcategoryId: subcatObj ? subcatObj.id : null,
+            color: mainCatObj.color || '#3b82f6',
+            athletes: top3
+        };
+    }
+
+    function getBlocksToRender() {
+        const blocks = [];
+
+        if (selectedMainCat === '__all__') {
+            if (hasSubcategories && selectedSubcat === '__all_subcategories__') {
+                mainCategories.forEach(mainCat => {
+                    const subs = Array.isArray(mainCat.subcategories) ? mainCat.subcategories : [];
+                    if (subs.length > 0) {
+                        subs.forEach(sub => {
+                            blocks.push(getPodiumDataForBlock(mainCat, sub));
+                        });
+                    } else {
+                        blocks.push(getPodiumDataForBlock(mainCat, null));
+                    }
+                });
+            } else {
+                mainCategories.forEach(mainCat => {
+                    blocks.push(getPodiumDataForBlock(mainCat, null));
+                });
+            }
+        } else {
+            const mainCat = mainCategories.find(c => 
+                c.name.toLowerCase() === selectedMainCat.toLowerCase() || 
+                String(c.id) === String(selectedMainCat)
+            ) || mainCategories[0];
+
+            if (!mainCat) return [];
+
+            if (hasSubcategories) {
+                if (selectedSubcat === '__all_subcategories__') {
+                    const subs = Array.isArray(mainCat.subcategories) ? mainCat.subcategories : [];
+                    if (subs.length > 0) {
+                        subs.forEach(sub => {
+                            blocks.push(getPodiumDataForBlock(mainCat, sub));
+                        });
+                    } else {
+                        blocks.push(getPodiumDataForBlock(mainCat, null));
+                    }
+                } else if (selectedSubcat === '__all_athletes__' || !selectedSubcat) {
+                    blocks.push(getPodiumDataForBlock(mainCat, null));
+                } else {
+                    const subs = Array.isArray(mainCat.subcategories) ? mainCat.subcategories : [];
+                    const sub = subs.find(s => 
+                        s.name.toLowerCase() === selectedSubcat.toLowerCase() || 
+                        String(s.id) === String(selectedSubcat)
+                    );
+                    if (sub) {
+                        blocks.push(getPodiumDataForBlock(mainCat, sub));
+                    } else {
+                        blocks.push(getPodiumDataForBlock(mainCat, null));
+                    }
+                }
+            } else {
+                blocks.push(getPodiumDataForBlock(mainCat, null));
+            }
+        }
+
+        return blocks;
+    }
+
+    function renderPodiumBlockHtml(block) {
+        const top3 = block.athletes || [];
+        const catColor = block.color || '#3b82f6';
+        const hasSub = Boolean(block.subcategoryName);
+
+        let headerHtml = '';
+        if (hasSub) {
+            headerHtml = `
             <div class="podium-category-header">
                 <span class="podium-category-bar" style="background-color: ${catColor};"></span>
-                <h3 class="podium-category-name">${escapeHtml(catName)}</h3>
-            </div>
+                <div class="podium-category-title-group">
+                    <h3 class="podium-category-name">${escapeHtml(block.mainCategoryName)}</h3>
+                    <span class="podium-subcategory-badge">${escapeHtml(block.subcategoryName)}</span>
+                </div>
+            </div>`;
+        } else {
+            headerHtml = `
+            <div class="podium-category-header">
+                <span class="podium-category-bar" style="background-color: ${catColor};"></span>
+                <h3 class="podium-category-name">${escapeHtml(block.mainCategoryName)}</h3>
+            </div>`;
+        }
+
+        let html = `
+        <div class="podium-category-block" data-category="${escapeHtml(block.mainCategoryName)}" ${hasSub ? `data-subcategory="${escapeHtml(block.subcategoryName)}"` : ''}>
+            ${headerHtml}
         `;
 
         if (!top3 || top3.length === 0) {
@@ -1569,7 +1814,7 @@ async function openPodiumModal() {
                 <tbody>`;
 
             top3.forEach((r, idx) => {
-                const posNum = Number(r.position) || (idx + 1);
+                const posNum = idx + 1;
                 const badgeClass = posNum === 1 ? 'podium-rank-1' : (posNum === 2 ? 'podium-rank-2' : (posNum === 3 ? 'podium-rank-3' : ''));
                 const badge = `<span class="podium-rank-badge ${badgeClass}">${posNum}</span>`;
 
@@ -1607,33 +1852,72 @@ async function openPodiumModal() {
         const bodyEl = overlay.querySelector('#podiumModalBody');
         if (!bodyEl) return;
 
-        let categoriesToRender = [];
-        if (selectedPodiumMode === '__all__') {
-            categoriesToRender = validCategories;
-        } else if (selectedPodiumMode === '__selected__') {
-            categoriesToRender = [currentSelectedCat];
-        } else {
-            categoriesToRender = [selectedPodiumMode];
-        }
+        const blocks = getBlocksToRender();
 
         let contentHtml = `
         <div class="podium-sheet">
             <div class="podium-main-heading">
                 <h2 class="podium-race-name">${escapeHtml(raceName)}</h2>
-                <div class="podium-banner-title">PODYUM</div>
+                <div class="podium-banner-title">Podyum</div>
             </div>
             <div class="podium-lists-container">
         `;
 
-        categoriesToRender.forEach(catName => {
-            contentHtml += renderPodiumCategoryBlock(catName);
-        });
+        if (blocks.length === 0) {
+            contentHtml += `<div class="podium-empty-state">Gösterilecek kategori bulunamadı.</div>`;
+        } else {
+            blocks.forEach(block => {
+                contentHtml += renderPodiumBlockHtml(block);
+            });
+        }
 
         contentHtml += `
             </div>
         </div>`;
 
         bodyEl.innerHTML = contentHtml;
+    }
+
+    function populateSubcategoryDropdown() {
+        const subSelect = overlay.querySelector('#podiumSubcategorySelect');
+        if (!subSelect) return;
+
+        if (!hasSubcategories) {
+            subSelect.style.display = 'none';
+            return;
+        }
+
+        subSelect.style.display = 'inline-block';
+        let optionsHtml = '';
+
+        if (selectedMainCat === '__all__') {
+            optionsHtml = `
+                <option value="__all_athletes__" ${selectedSubcat === '__all_athletes__' ? 'selected' : ''}>Tüm Sporcular</option>
+                <option value="__all_subcategories__" ${selectedSubcat === '__all_subcategories__' ? 'selected' : ''}>Tüm Alt Kategoriler</option>
+            `;
+        } else {
+            const mainCat = mainCategories.find(c => 
+                c.name.toLowerCase() === selectedMainCat.toLowerCase() || 
+                String(c.id) === String(selectedMainCat)
+            );
+            const subs = (mainCat && Array.isArray(mainCat.subcategories)) ? mainCat.subcategories : [];
+
+            optionsHtml = `
+                <option value="__all_athletes__" ${selectedSubcat === '__all_athletes__' ? 'selected' : ''}>Tüm Sporcular</option>
+                <option value="__all_subcategories__" ${selectedSubcat === '__all_subcategories__' ? 'selected' : ''}>Tüm Alt Kategoriler</option>
+            `;
+
+            if (subs.length > 0) {
+                optionsHtml += `<optgroup label="Alt Kategoriler">`;
+                subs.forEach(sub => {
+                    const isSelected = selectedSubcat.toLowerCase() === sub.name.toLowerCase() || String(selectedSubcat) === String(sub.id);
+                    optionsHtml += `<option value="${escapeHtml(sub.name)}" ${isSelected ? 'selected' : ''}>${escapeHtml(sub.name)}</option>`;
+                });
+                optionsHtml += `</optgroup>`;
+            }
+        }
+
+        subSelect.innerHTML = optionsHtml;
     }
 
     // Modal Template
@@ -1649,13 +1933,17 @@ async function openPodiumModal() {
                 </div>
 
                 <div class="podium-modal-controls">
-                    <select id="podiumCategorySelect" class="podium-category-select" title="Kategori Seç">
-                        <option value="__selected__">Seçili Kategori (${escapeHtml(currentSelectedCat)})</option>
-                        <option value="__all__" ${selectedPodiumMode === '__all__' ? 'selected' : ''}>Tüm Kategoriler</option>
-                        <optgroup label="Kategoriler">
-                            ${validCategories.map(c => `<option value="${escapeHtml(c)}" ${selectedPodiumMode === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
-                        </optgroup>
-                    </select>
+                    <div class="podium-selects-wrapper" style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <select id="podiumMainCategorySelect" class="podium-category-select" title="Ana Kategori Seç">
+                            <option value="__all__" ${selectedMainCat === '__all__' ? 'selected' : ''}>Tüm Kategoriler</option>
+                            <optgroup label="Ana Kategoriler">
+                                ${mainCategories.map(c => `<option value="${escapeHtml(c.name)}" ${selectedMainCat.toLowerCase() === c.name.toLowerCase() ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+                            </optgroup>
+                        </select>
+
+                        <select id="podiumSubcategorySelect" class="podium-category-select" title="Alt Kategori Seç" style="${hasSubcategories ? 'display: inline-block;' : 'display: none;'}">
+                        </select>
+                    </div>
 
                     <button type="button" class="btn btn-sm btn-export" id="btnPodiumPrint" title="Yazdır">
                         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1686,6 +1974,7 @@ async function openPodiumModal() {
     `;
 
     document.body.appendChild(overlay);
+    populateSubcategoryDropdown();
     renderModalContent();
 
     const closeModal = () => {
@@ -1705,10 +1994,28 @@ async function openPodiumModal() {
     };
     document.addEventListener('keydown', escHandler);
 
-    const selectEl = overlay.querySelector('#podiumCategorySelect');
-    if (selectEl) {
-        selectEl.addEventListener('change', (e) => {
-            selectedPodiumMode = e.target.value;
+    const mainSelectEl = overlay.querySelector('#podiumMainCategorySelect');
+    if (mainSelectEl) {
+        mainSelectEl.addEventListener('change', (e) => {
+            selectedMainCat = e.target.value;
+            if (hasSubcategories) {
+                if (selectedSubcat !== '__all_athletes__' && selectedSubcat !== '__all_subcategories__') {
+                    const currentMainCat = mainCategories.find(c => c.name.toLowerCase() === selectedMainCat.toLowerCase());
+                    const currentSubs = (currentMainCat && Array.isArray(currentMainCat.subcategories)) ? currentMainCat.subcategories : [];
+                    if (!currentSubs.some(s => s.name.toLowerCase() === selectedSubcat.toLowerCase())) {
+                        selectedSubcat = '__all_athletes__';
+                    }
+                }
+                populateSubcategoryDropdown();
+            }
+            renderModalContent();
+        });
+    }
+
+    const subSelectEl = overlay.querySelector('#podiumSubcategorySelect');
+    if (subSelectEl) {
+        subSelectEl.addEventListener('change', (e) => {
+            selectedSubcat = e.target.value;
             renderModalContent();
         });
     }
@@ -1728,44 +2035,66 @@ async function openPodiumModal() {
     if (pdfBtn) {
         pdfBtn.addEventListener('click', async (e) => {
             e.preventDefault();
-            let categoriesToExport = [];
+            const blocks = getBlocksToRender();
+
             let catNameForFile = 'Tum_Kategoriler';
             let subtitle = 'Tüm Kategoriler';
 
-            if (selectedPodiumMode === '__all__') {
-                categoriesToExport = validCategories;
-            } else if (selectedPodiumMode === '__selected__') {
-                categoriesToExport = [currentSelectedCat];
-                catNameForFile = currentSelectedCat;
-                subtitle = currentSelectedCat;
+            if (selectedMainCat === '__all__') {
+                if (hasSubcategories && selectedSubcat === '__all_subcategories__') {
+                    subtitle = 'Tüm Kategoriler - Tüm Alt Kategoriler';
+                    catNameForFile = 'Tum_Kategoriler_Tum_Alt_Kategoriler';
+                } else {
+                    subtitle = 'Tüm Kategoriler';
+                    catNameForFile = 'Tum_Kategoriler';
+                }
             } else {
-                categoriesToExport = [selectedPodiumMode];
-                catNameForFile = selectedPodiumMode;
-                subtitle = selectedPodiumMode;
+                const currentMainCat = mainCategories.find(c => c.name.toLowerCase() === selectedMainCat.toLowerCase()) || { name: selectedMainCat };
+                if (hasSubcategories) {
+                    if (selectedSubcat === '__all_subcategories__') {
+                        subtitle = `${currentMainCat.name} - Tüm Alt Kategoriler`;
+                        catNameForFile = `${currentMainCat.name}_Tum_Alt_Kategoriler`;
+                    } else if (selectedSubcat === '__all_athletes__' || !selectedSubcat) {
+                        subtitle = currentMainCat.name;
+                        catNameForFile = currentMainCat.name;
+                    } else {
+                        subtitle = `${currentMainCat.name} - ${selectedSubcat}`;
+                        catNameForFile = `${currentMainCat.name}_${selectedSubcat}`;
+                    }
+                } else {
+                    subtitle = currentMainCat.name;
+                    catNameForFile = currentMainCat.name;
+                }
             }
 
-            const payloadCategoriesData = categoriesToExport.map(catName => {
-                const catRows = categoryResults[catName] || [];
-                const athletes = getPodiumAthletesForCategory(catRows);
-                const catObj = (activeCategories || []).find(c => c.name === catName);
-                return {
-                    categoryName: catName,
-                    color: catObj?.color || '#3b82f6',
-                    athletes: athletes
-                };
-            });
+            const payloadCategoriesData = blocks.map(b => ({
+                categoryName: b.mainCategoryName,
+                mainCategoryName: b.mainCategoryName,
+                mainCategoryId: b.mainCategoryId,
+                subcategoryName: b.subcategoryName,
+                subcategoryId: b.subcategoryId,
+                color: b.color || '#3b82f6',
+                athletes: b.athletes
+            }));
 
             const d = new Date();
+            const day = String(d.getDate()).padStart(2, '0');
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const year = d.getFullYear();
+            const hour = String(d.getHours()).padStart(2, '0');
+            const min = String(d.getMinutes()).padStart(2, '0');
+            const sec = String(d.getSeconds()).padStart(2, '0');
+            const localFormattedDateTime = `${day}.${month}.${year} ${hour}:${min}:${sec}`;
+
             const timestamp = (typeof window.getLocalTimestampCompact === 'function')
                 ? window.getLocalTimestampCompact(d)
-                : d.toISOString().replace(/\D/g, '').slice(0, 14);
+                : `${year}${month}${day}${hour}${min}${sec}`;
 
             const filename = (typeof window.generateReportFilename === 'function')
                 ? window.generateReportFilename('Podium', catNameForFile, 'pdf', timestamp)
                 : `Podium_${catNameForFile}_${timestamp}.pdf`;
 
             try {
-                const originalText = pdfBtn.innerHTML;
                 pdfBtn.disabled = true;
 
                 const resp = await fetch('/api/podium/export', {
@@ -1777,7 +2106,8 @@ async function openPodiumModal() {
                         categoriesData: payloadCategoriesData,
                         filename: filename,
                         client_timestamp: timestamp,
-                        client_time: d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                        client_time: localFormattedDateTime,
+                        print_time: localFormattedDateTime
                     })
                 });
 
@@ -1875,6 +2205,14 @@ function setupFilterEventListeners() {
                 resultsFilterState.categoryName = '';
                 resultsFilterState.subcategoryName = null;
             }
+            const catObj = (activeCategories || []).find(c => (c.name || '').toLowerCase() === (resultsFilterState.categoryName || '').toLowerCase());
+            resultsFilterState.categoryId = catObj ? catObj.id : null;
+            if (catObj && resultsFilterState.subcategoryName && Array.isArray(catObj.subcategories)) {
+                const subObj = catObj.subcategories.find(s => (s.name || '').toLowerCase() === resultsFilterState.subcategoryName.toLowerCase());
+                resultsFilterState.subcategoryId = subObj ? subObj.id : null;
+            } else {
+                resultsFilterState.subcategoryId = null;
+            }
             syncResultsUI();
             loadAndRenderResults();
         });
@@ -1898,7 +2236,10 @@ function setupFilterEventListeners() {
 
             const catName = tabBtn.dataset.category || '';
             resultsFilterState.categoryName = catName;
+            const catObj = (activeCategories || []).find(c => (c.name || '').toLowerCase() === (catName || '').toLowerCase());
+            resultsFilterState.categoryId = catObj ? catObj.id : null;
             resultsFilterState.subcategoryName = null;
+            resultsFilterState.subcategoryId = null;
             syncResultsUI();
             loadAndRenderResults();
         });
@@ -1912,10 +2253,13 @@ function setupFilterEventListeners() {
             e.preventDefault();
 
             const subName = tabBtn.dataset.subcat;
+            const subId = tabBtn.dataset.subcatId;
             if (!subName || subName === '__all__') {
                 resultsFilterState.subcategoryName = null;
+                resultsFilterState.subcategoryId = null;
             } else {
                 resultsFilterState.subcategoryName = subName;
+                resultsFilterState.subcategoryId = (subId != null && subId !== '') ? Number(subId) : null;
             }
             syncResultsUI();
             loadAndRenderResults();

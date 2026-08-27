@@ -653,11 +653,25 @@ function drawHeader(doc, fonts, reportTitle, raceName, categoryName, metadata, c
     return currentY;
 }
 
-function addFooters(doc, fonts, timeZone = null, printTime = null) {
+function addFooters(doc, fonts, timeZone = null, printTime = null, forceDotDateFormat = false) {
     const pages = doc.bufferedPageRange();
-    const printTimeStr = (printTime && typeof printTime === 'string' && printTime.trim())
-        ? printTime.trim()
-        : TimeService.formatDateTimeStr(null, timeZone);
+    let printTimeStr = '';
+    
+    if (printTime && typeof printTime === 'string' && printTime.trim()) {
+        printTimeStr = printTime.trim();
+        if (forceDotDateFormat) {
+            if (/^\d{2}:\d{2}(:\d{2})?$/.test(printTimeStr)) {
+                const todayDot = TimeService.formatDateDotStr(null, timeZone);
+                printTimeStr = `${todayDot} ${printTimeStr}`;
+            } else if (/^\d{2}\/\d{2}\/\d{4}/.test(printTimeStr)) {
+                printTimeStr = printTimeStr.replace(/^(\d{2})\/(\d{2})\/(\d{4})/, '$1.$2.$3');
+            }
+        }
+    } else {
+        printTimeStr = forceDotDateFormat 
+            ? TimeService.formatDateTimeDotStr(null, timeZone) 
+            : TimeService.formatDateTimeStr(null, timeZone);
+    }
 
     for (let i = 0; i < pages.count; i++) {
         doc.switchToPage(i);
@@ -1480,17 +1494,12 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
         const raceNameUpper = toHeaderUppercase(effectiveRaceName);
 
         doc.font(fonts.bold).fontSize(14).fillColor('#000000')
-           .text(raceNameUpper, centerStartX, currentY + 4, { width: centerWidth, align: 'center', lineBreak: false });
+           .text(raceNameUpper, centerStartX, currentY + 2, { width: centerWidth, align: 'center', lineBreak: false });
 
-        doc.font(fonts.bold).fontSize(11).fillColor('#ca8a04')
-           .text('PODYUM', centerStartX, currentY + 24, { width: centerWidth, align: 'center', lineBreak: false });
+        doc.font(fonts.bold).fontSize(14).fillColor('#000000')
+           .text('PODYUM', centerStartX, currentY + 20, { width: centerWidth, align: 'center', lineBreak: false });
 
-        if (subtitle && subtitle.trim()) {
-            doc.font(fonts.regular).fontSize(9).fillColor('#64748b')
-               .text(subtitle.trim(), centerStartX, currentY + 40, { width: centerWidth, align: 'center', lineBreak: false });
-        }
-
-        currentY = Math.max(currentY + 56, 85);
+        currentY = Math.max(currentY + 44, 76);
         doc.moveTo(startX, currentY).lineTo(startX + availableWidth, currentY).strokeColor('#e2e8f0').lineWidth(1).stroke();
         return currentY + 16;
     }
@@ -1499,19 +1508,32 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
     const rowHeight = 18;
 
     (categoriesData || []).forEach((catData, catIdx) => {
-        const catName = catData.categoryName || 'Kategori';
+        const subcatName = catData.subcategoryName || null;
+        const mainCatName = catData.mainCategoryName || catData.categoryName || 'Kategori';
         const athletes = catData.athletes || [];
-        const blockHeight = 24 + 18 + Math.max(1, athletes.length) * rowHeight + 16;
+        const hasSub = Boolean(subcatName);
+        const headerHeight = hasSub ? 34 : 20;
+        const blockHeight = 24 + headerHeight + 18 + Math.max(1, athletes.length) * rowHeight + 16;
 
         if (currentY + blockHeight > pageMaxY && catIdx > 0) {
             doc.addPage();
             currentY = drawPodiumHeader();
         }
 
-        // Category Name
-        doc.font(fonts.bold).fontSize(10.5).fillColor('#0f172a');
-        doc.text(toHeaderUppercase(catName), startX, currentY, { width: availableWidth, align: 'left', lineBreak: false });
-        currentY += 16;
+        // Category Name (and Subcategory if present)
+        // Main Category must use EXACT same font size (14), font weight (bold), text color (#000000) as Race Title
+        if (hasSub) {
+            doc.font(fonts.bold).fontSize(14).fillColor('#000000');
+            doc.text(toHeaderUppercase(mainCatName), startX, currentY, { width: availableWidth, align: 'left', lineBreak: false });
+            currentY += 18;
+            doc.font(fonts.bold).fontSize(10).fillColor('#1d4ed8');
+            doc.text(subcatName, startX, currentY, { width: availableWidth, align: 'left', lineBreak: false });
+            currentY += 16;
+        } else {
+            doc.font(fonts.bold).fontSize(14).fillColor('#000000');
+            doc.text(toHeaderUppercase(mainCatName), startX, currentY, { width: availableWidth, align: 'left', lineBreak: false });
+            currentY += 20;
+        }
 
         // Table Header
         doc.rect(startX, currentY, availableWidth, 18).fillAndStroke('#1e293b', '#1e293b');
@@ -1529,7 +1551,7 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
             currentY += 22 + 16;
         } else {
             athletes.forEach((r, idx) => {
-                const posNum = Number(r.position) || (idx + 1);
+                const posNum = idx + 1;
                 const bgColor = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
                 doc.rect(startX, currentY, availableWidth, rowHeight).fillAndStroke(bgColor, '#e2e8f0');
 
@@ -1573,6 +1595,6 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
         }
     });
 
-    addFooters(doc, fonts, timeZone, printTime);
+    addFooters(doc, fonts, timeZone, printTime, true);
     doc.end();
 }

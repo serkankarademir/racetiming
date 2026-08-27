@@ -1,5 +1,15 @@
 // kayit.js - Robust Athlete Manager with Permanent Single State Filter Architecture
 
+function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 let categories = [];
 let allAthletes = [];
 let currentAthletes = [];
@@ -10,7 +20,7 @@ let table = null;
 const filterState = {
     search: '',
     viewMode: 'all', // 'all', 'category', 'team'
-    categoryId: null, // null = uninitialized (picks first category on load), '' = Tüm Sporcular, 'id' = specific category
+    categoryId: '',  // '' = Global Tüm Sporcular (All athletes), 'id' = specific category
     subcategoryId: null, // null = all in category, 'id' = specific subcategory
     team: ''         // team name as string, '' for all
 };
@@ -74,35 +84,10 @@ async function loadCategories() {
         window.activeProjectConfig = pData.active;
     }
 
-    // First time opening Sporcular: select the first category if subcategories enabled, or maintain state.
+    // Initial state / fallback validation: default to '' (Global Tüm Sporcular)
     const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
-    if (filterState.categoryId === null || filterState.categoryId === undefined) {
-        if (hasSubcats && categories && categories.length > 0) {
-            filterState.categoryId = String(categories[0].id);
-            filterState.subcategoryId = null;
-            filterState.viewMode = 'category';
-        } else if (categories && categories.length > 0) {
-            filterState.categoryId = String(categories[0].id);
-            filterState.subcategoryId = null;
-            filterState.viewMode = 'category';
-        } else {
-            filterState.categoryId = '';
-            filterState.subcategoryId = null;
-            filterState.viewMode = 'all';
-        }
-    } else if (filterState.categoryId === '') {
-        if (hasSubcats && categories && categories.length > 0) {
-            filterState.categoryId = String(categories[0].id);
-            filterState.subcategoryId = null;
-        } else {
-            filterState.categoryId = '';
-            filterState.subcategoryId = null;
-        }
-    } else if (categories && categories.some(c => String(c.id) === String(filterState.categoryId))) {
-        // User selected specific category: PRESERVED
-    } else {
-        // Only if category was deleted: fallback to first category
-        filterState.categoryId = (categories && categories.length > 0) ? String(categories[0].id) : '';
+    if (!filterState.categoryId || !categories.some(c => String(c.id) === String(filterState.categoryId))) {
+        filterState.categoryId = '';
         filterState.subcategoryId = null;
     }
 
@@ -126,7 +111,7 @@ async function loadCategories() {
     // Populate filter dropdown
     const filterSelect = document.getElementById('filter-category');
     if (filterSelect) {
-        let filterHtml = hasSubcats ? '' : '<option value="">Tüm Kategoriler</option>';
+        let filterHtml = '<option value="">Tüm Sporcular</option>';
         categories.forEach(cat => {
             if (hasSubcats) {
                 filterHtml += `<option value="cat_${cat.id}" style="font-weight: 600;">▼ ${escapeHtml(cat.name)} (Tüm Sporcular)</option>`;
@@ -146,7 +131,7 @@ async function loadCategories() {
             } else if (filterState.categoryId) {
                 filterSelect.value = `cat_${filterState.categoryId}`;
             } else {
-                filterSelect.value = categories.length > 0 ? `cat_${categories[0].id}` : '';
+                filterSelect.value = '';
             }
         } else {
             filterSelect.value = filterState.categoryId || '';
@@ -170,69 +155,61 @@ function renderCategoryTabsNav() {
     }
 
     tabsBar.style.display = 'block';
-    const hasSubcats = Boolean(activeProjectConfig && activeProjectConfig.has_subcategories);
+    const hasSubcats = Boolean(
+        (activeProjectConfig && activeProjectConfig.has_subcategories) ||
+        (window.activeProjectConfig && window.activeProjectConfig.has_subcategories) ||
+        (categories && categories.some(c => Array.isArray(c.subcategories) && c.subcategories.length > 0))
+    );
 
-    if (hasSubcats) {
-        // ROW 1: Main categories ONLY
-        if (!filterState.categoryId || !categories.some(c => String(c.id) === String(filterState.categoryId))) {
-            filterState.categoryId = String(categories[0].id);
-            filterState.subcategoryId = null;
-        }
+    // ROW 1: [ Tüm Sporcular ] (Global) + [ Main Category 1 ] [ Main Category 2 ] ...
+    let html = `<button type="button" class="category-tab ${!filterState.categoryId ? 'active' : ''}" data-category-id="">
+        <span class="tab-name">Tüm Sporcular</span>
+    </button>`;
 
-        let html = '';
-        categories.forEach(cat => {
-            const isActive = String(cat.id) === String(filterState.categoryId);
-            const color = cat.color || '#4f46e5';
-            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
-            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
-                <span class="tab-name">${escapeHtml(cat.name)}</span>
-                ${colorBarHtml}
-            </button>`;
-        });
-        wrapper.innerHTML = html;
+    categories.forEach(cat => {
+        const isActive = String(cat.id) === String(filterState.categoryId) || String(cat.name).trim().toLowerCase() === String(filterState.categoryId).trim().toLowerCase();
+        const color = cat.color || '#4f46e5';
+        const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
+        html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
+            <span class="tab-name">${escapeHtml(cat.name)}</span>
+            ${colorBarHtml}
+        </button>`;
+    });
+    wrapper.innerHTML = html;
 
-        // ROW 2: [Tüm Sporcular] + subcategories of selected main category
-        if (subtabsBar && subWrapper) {
-            subtabsBar.style.display = 'block';
-            const currentCatObj = categories.find(c => String(c.id) === String(filterState.categoryId));
+    // ROW 2: Displayed ONLY when a specific Main Category is selected and has subcategories
+    if (subtabsBar && subWrapper) {
+        if (filterState.categoryId) {
+            const currentCatObj = categories.find(c => String(c.id) === String(filterState.categoryId) || String(c.name).trim().toLowerCase() === String(filterState.categoryId).trim().toLowerCase());
             const subList = (currentCatObj && Array.isArray(currentCatObj.subcategories)) ? currentCatObj.subcategories : [];
 
-            if (filterState.subcategoryId && !subList.some(s => String(s.id) === String(filterState.subcategoryId))) {
+            if (subList.length === 0) {
+                subtabsBar.style.display = 'none';
                 filterState.subcategoryId = null;
-            }
+            } else {
+                subtabsBar.style.display = 'block';
 
-            let subHtml = `<button type="button" class="category-tab ${!filterState.subcategoryId ? 'active' : ''}" data-subcat-id="__all__">
-                <span class="tab-name">Tüm Sporcular</span>
-            </button>`;
+                if (filterState.subcategoryId && !subList.some(s => String(s.id) === String(filterState.subcategoryId) || String(s.name).trim().toLowerCase() === String(filterState.subcategoryId).trim().toLowerCase())) {
+                    filterState.subcategoryId = null;
+                }
 
-            subList.forEach(sub => {
-                const isSubActive = String(filterState.subcategoryId) === String(sub.id);
-                subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat-id="${sub.id}">
-                    <span class="tab-name">${escapeHtml(sub.name)}</span>
+                let subHtml = `<button type="button" class="category-tab ${!filterState.subcategoryId ? 'active' : ''}" data-subcat-id="__all__">
+                    <span class="tab-name">Tüm Sporcular</span>
                 </button>`;
-            });
 
-            subWrapper.innerHTML = subHtml;
+                subList.forEach(sub => {
+                    const isSubActive = String(filterState.subcategoryId) === String(sub.id) || String(filterState.subcategoryId).trim().toLowerCase() === String(sub.name).trim().toLowerCase();
+                    subHtml += `<button type="button" class="category-tab ${isSubActive ? 'active' : ''}" data-subcat-id="${sub.id}" data-subcat-name="${escapeHtml(sub.name)}">
+                        <span class="tab-name">${escapeHtml(sub.name)}</span>
+                    </button>`;
+                });
+
+                subWrapper.innerHTML = subHtml;
+            }
+        } else {
+            subtabsBar.style.display = 'none';
+            filterState.subcategoryId = null;
         }
-    } else {
-        // Flat mode
-        if (subtabsBar) subtabsBar.style.display = 'none';
-
-        let html = `<button type="button" class="category-tab ${!filterState.categoryId && !filterState.subcategoryId ? 'active' : ''}" data-category-id="">
-            <span class="tab-name">Tüm Sporcular</span>
-        </button>`;
-
-        categories.forEach(cat => {
-            const isActive = String(cat.id) === String(filterState.categoryId) && !filterState.subcategoryId;
-            const color = cat.color || '#4f46e5';
-            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
-            html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
-                <span class="tab-name">${escapeHtml(cat.name)}</span>
-                ${colorBarHtml}
-            </button>`;
-        });
-
-        wrapper.innerHTML = html;
     }
 }
 
@@ -271,20 +248,10 @@ function syncFilterUIDisplay() {
     if (wrapper) {
         wrapper.querySelectorAll('.category-tab').forEach(btn => {
             const catId = btn.dataset.categoryId || '';
-            if (hasSubcats) {
-                if (String(catId) === String(filterState.categoryId || '')) {
-                    btn.classList.add('active');
-                } else {
-                    btn.classList.remove('active');
-                }
+            if (String(catId) === String(filterState.categoryId || '')) {
+                btn.classList.add('active');
             } else {
-                if (String(catId) === String(filterState.categoryId || '') && !filterState.subcategoryId) {
-                    btn.classList.add('active');
-                } else if (!catId && !filterState.categoryId && !filterState.subcategoryId) {
-                    btn.classList.add('active');
-                } else {
-                    btn.classList.remove('active');
-                }
+                btn.classList.remove('active');
             }
         });
     }
@@ -707,6 +674,7 @@ function setupFilterEventListeners() {
 
             const subId = tabBtn.dataset.subcatId;
             filterState.subcategoryId = (subId === '__all__' || !subId) ? null : subId;
+            renderCategoryTabsNav();
             syncFilterUIDisplay();
             applyFiltersAndRender();
         });

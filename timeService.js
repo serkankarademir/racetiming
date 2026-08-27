@@ -267,6 +267,46 @@ export class TimeService {
     }
 
     /**
+     * Formats date to dd.MM.yyyy HH:mm:ss in local system timezone.
+     */
+    static formatDateTimeDotStr(dateInput = null, tz = null) {
+        const d = this.parseDateInput(dateInput);
+        const timeZone = this.getTimeZone(tz);
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false
+        });
+        const parts = formatter.formatToParts(d);
+        const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
+        let hour = getPart('hour');
+        if (hour === '24') hour = '00';
+        return `${getPart('day')}.${getPart('month')}.${getPart('year')} ${hour}:${getPart('minute')}:${getPart('second')}`;
+    }
+
+    /**
+     * Formats date to dd.MM.yyyy in local system timezone.
+     */
+    static formatDateDotStr(dateInput = null, tz = null) {
+        const d = this.parseDateInput(dateInput);
+        const timeZone = this.getTimeZone(tz);
+        const formatter = new Intl.DateTimeFormat('en-CA', {
+            timeZone: timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        });
+        const parts = formatter.formatToParts(d);
+        const getPart = (type) => parts.find(p => p.type === type)?.value || '00';
+        return `${getPart('day')}.${getPart('month')}.${getPart('year')}`;
+    }
+
+    /**
      * Formats date to dd/MM/yyyy in local system timezone.
      */
     static formatDateStr(dateInput = null, tz = null) {
