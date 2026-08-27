@@ -168,7 +168,7 @@ function renderCategoryTabsNav() {
 
     categories.forEach(cat => {
         const isActive = String(cat.id) === String(filterState.categoryId) || String(cat.name).trim().toLowerCase() === String(filterState.categoryId).trim().toLowerCase();
-        const color = cat.color || '#4f46e5';
+        const color = escapeHtml(cat.color || '#4f46e5');
         const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
         html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category-id="${cat.id}">
             <span class="tab-name">${escapeHtml(cat.name)}</span>
@@ -291,7 +291,7 @@ function populateTeamDropdown() {
         lastTeamsJson = currentJson;
         let html = '<option value="">Tüm Takımlar</option>';
         sortedTeams.forEach(t => {
-            html += `<option value="${t}">${t}</option>`;
+            html += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
         });
         teamSelect.innerHTML = html;
     }
@@ -776,16 +776,6 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
         }
     }
 });
-
-function escapeHtml(str) {
-    if (!str && str !== 0) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
 
 const fileTriggerBtn = document.getElementById('btn-trigger-file');
 const fileInput = document.getElementById('xlsx-file');

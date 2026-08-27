@@ -1,4 +1,0 @@
-# LEGACY ARCHIVE NOTICE:
-# This project uses Node.js / Express (package.json) and Electron.
-# Python dependencies are no longer used. See package.json instead.
-

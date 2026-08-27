@@ -307,7 +307,7 @@ function updateCategoryTabsNav(categories) {
 
         tabsWithColors.forEach(item => {
             const isActive = item.name === resultsFilterState.categoryName;
-            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${item.color};"></span>`;
+            const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${escapeHtml(item.color)};"></span>`;
             html += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${escapeHtml(item.name)}">
                 <span class="tab-name">${escapeHtml(item.name)}</span>
                 ${colorBarHtml}
@@ -388,7 +388,7 @@ function updateTeamDropdown(teamsList) {
         lastTeamsJson = currentJson;
         let html = '<option value="">Tüm Takımlar</option>';
         sortedTeams.forEach(t => {
-            html += `<option value="${t}">${t}</option>`;
+            html += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
         });
         teamSelect.innerHTML = html;
     }
@@ -653,47 +653,47 @@ function renderOverallTable(data) {
                 let val = '-';
                 switch (col.key) {
                     case 'position':
-                        val = `<strong class="sira">${r.position}</strong>`;
+                        val = `<strong class="sira">${escapeHtml(r.position)}</strong>`;
                         break;
                     case 'bib_number':
-                        val = r.bib_number;
+                        val = escapeHtml(r.bib_number);
                         break;
                     case 'first_name':
-                        val = r.first_name || '-';
+                        val = escapeHtml(r.first_name || '-');
                         break;
                     case 'last_name':
-                        val = r.last_name || '-';
+                        val = escapeHtml(r.last_name || '-');
                         break;
                     case 'license_number':
-                        val = r.license_number || '-';
+                        val = escapeHtml(r.license_number || '-');
                         break;
                     case 'team':
-                        val = r.team || '-';
+                        val = escapeHtml(r.team || '-');
                         break;
                     case 'birth_year':
-                        val = r.birth_year || '-';
+                        val = escapeHtml(r.birth_year || '-');
                         break;
                     case 'category_name':
-                        val = r.category_name || '-';
+                        val = escapeHtml(r.category_name || '-');
                         break;
                     case 'subcategory_name':
-                        val = r.subcategory_name || '-';
+                        val = escapeHtml(r.subcategory_name || '-');
                         break;
                     case 'laps_completed':
-                        val = lapsDisplay;
+                        val = escapeHtml(lapsDisplay);
                         break;
                     case 'adjusted_time':
-                        val = timeDisplay;
+                        val = escapeHtml(timeDisplay);
                         break;
                     case 'gap':
-                        val = gapDisplay;
+                        val = escapeHtml(gapDisplay);
                         break;
                     case 'avg_speed':
                         if (!isNonFinisher && !isOtl && (r.status === 'finished' || (r.adjusted_seconds > 0 && (!isLapRace || r.laps_completed > 0)))) {
                             if (r.avg_speed_kmh != null && !isNaN(r.avg_speed_kmh) && Number(r.avg_speed_kmh) > 0) {
                                 val = Number(r.avg_speed_kmh).toFixed(2);
                             } else if (r.avg_speed != null && r.avg_speed !== '' && r.avg_speed !== '-' && r.avg_speed !== '—') {
-                                val = String(r.avg_speed).replace(/\s*km\/h/i, '').trim();
+                                val = escapeHtml(String(r.avg_speed).replace(/\s*km\/h/i, '').trim());
                             } else if ((r.completed_distance_km > 0 || r.category_total_distance_km > 0) && r.adjusted_seconds > 0) {
                                 const d = r.completed_distance_km > 0 ? r.completed_distance_km : r.category_total_distance_km;
                                 val = (d / (r.adjusted_seconds / 3600)).toFixed(2);
@@ -705,7 +705,7 @@ function renderOverallTable(data) {
                         }
                         break;
                     default:
-                        val = r[col.key] ?? '-';
+                        val = escapeHtml(r[col.key] ?? '-');
                 }
                 html += `<td class="${alignClass}">${val}</td>`;
             });
@@ -784,47 +784,47 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
                 let val = '-';
                 switch (col.key) {
                     case 'position':
-                        val = `<strong class="sira">${r.position}</strong>`;
+                        val = `<strong class="sira">${escapeHtml(r.position)}</strong>`;
                         break;
                     case 'bib_number':
-                        val = r.bib_number;
+                        val = escapeHtml(r.bib_number);
                         break;
                     case 'first_name':
-                        val = r.first_name || '-';
+                        val = escapeHtml(r.first_name || '-');
                         break;
                     case 'last_name':
-                        val = r.last_name || '-';
+                        val = escapeHtml(r.last_name || '-');
                         break;
                     case 'license_number':
-                        val = r.license_number || '-';
+                        val = escapeHtml(r.license_number || '-');
                         break;
                     case 'team':
-                        val = r.team || '-';
+                        val = escapeHtml(r.team || '-');
                         break;
                     case 'birth_year':
-                        val = r.birth_year || '-';
+                        val = escapeHtml(r.birth_year || '-');
                         break;
                     case 'category_name':
-                        val = r.category_name || categoryName;
+                        val = escapeHtml(r.category_name || categoryName);
                         break;
                     case 'subcategory_name':
-                        val = r.subcategory_name || '-';
+                        val = escapeHtml(r.subcategory_name || '-');
                         break;
                     case 'laps_completed':
-                        val = lapsDisplay;
+                        val = escapeHtml(lapsDisplay);
                         break;
                     case 'adjusted_time':
-                        val = timeDisplay;
+                        val = escapeHtml(timeDisplay);
                         break;
                     case 'gap':
-                        val = gapDisplay;
+                        val = escapeHtml(gapDisplay);
                         break;
                     case 'avg_speed':
                         if (!isNonFinisher && !isOtl && (r.status === 'finished' || (r.adjusted_seconds > 0 && (!isLapRace || r.laps_completed > 0)))) {
                             if (r.avg_speed_kmh != null && !isNaN(r.avg_speed_kmh) && Number(r.avg_speed_kmh) > 0) {
                                 val = Number(r.avg_speed_kmh).toFixed(2);
                             } else if (r.avg_speed != null && r.avg_speed !== '' && r.avg_speed !== '-' && r.avg_speed !== '—') {
-                                val = String(r.avg_speed).replace(/\s*km\/h/i, '').trim();
+                                val = escapeHtml(String(r.avg_speed).replace(/\s*km\/h/i, '').trim());
                             } else if ((r.completed_distance_km > 0 || r.category_total_distance_km > 0) && r.adjusted_seconds > 0) {
                                 const d = r.completed_distance_km > 0 ? r.completed_distance_km : r.category_total_distance_km;
                                 val = (d / (r.adjusted_seconds / 3600)).toFixed(2);
@@ -836,7 +836,7 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
                         }
                         break;
                     default:
-                        val = r[col.key] ?? '-';
+                        val = escapeHtml(r[col.key] ?? '-');
                 }
                 html += `<td class="${alignClass}">${val}</td>`;
             });
@@ -877,7 +877,7 @@ function renderByTeam(data) {
         html += '<tr><td colspan="3" style="text-align:center;">Henüz sonuç yok.</td></tr>';
     } else {
         rows.forEach(t => {
-            html += `<tr><td>${t.team}</td><td>${t.athlete_count}</td><td>${t.finisher_count}</td></tr>`;
+            html += `<tr><td>${escapeHtml(t.team)}</td><td>${escapeHtml(t.athlete_count)}</td><td>${escapeHtml(t.finisher_count)}</td></tr>`;
         });
     }
 
@@ -896,8 +896,8 @@ function renderFastest(data) {
     } else {
         rows.forEach(s => {
             html += `<tr>
-                <td class="col-center">${s.bib_number}</td><td class="col-left">${s.full_name}</td><td class="col-left">${s.category_name || '-'}</td>
-                <td class="col-center">${s.lap_number}</td><td class="col-center">${s.split_time}</td>
+                <td class="col-center">${escapeHtml(s.bib_number)}</td><td class="col-left">${escapeHtml(s.full_name)}</td><td class="col-left">${escapeHtml(s.category_name || '-')}</td>
+                <td class="col-center">${escapeHtml(s.lap_number)}</td><td class="col-center">${escapeHtml(s.split_time)}</td>
             </tr>`;
         });
     }
@@ -1314,14 +1314,14 @@ async function openTimeCutoffModal() {
     overlay.innerHTML = `
         <div class="cutoff-modal">
             <div class="modal-header">
-                <h3 class="modal-title">Zaman Barajı - ${activeCatName}</h3>
+                <h3 class="modal-title">Zaman Barajı - ${escapeHtml(activeCatName)}</h3>
                 <button type="button" class="modal-close" id="btnCutoffClose" title="Kapat">&times;</button>
             </div>
             <div class="modal-body" style="padding:0;">
                 <div class="cutoff-card">
                     <div class="cutoff-card-row">
                         <span class="cutoff-card-label">Kategori Lideri:</span>
-                        <strong class="cutoff-card-value">${leader.first_name || ''} ${leader.last_name || ''} (#${leader.bib_number}) — ${leader.adjusted_time}</strong>
+                        <strong class="cutoff-card-value">${escapeHtml(leader.first_name || '')} ${escapeHtml(leader.last_name || '')} (#${escapeHtml(leader.bib_number)}) — ${escapeHtml(leader.adjusted_time)}</strong>
                     </div>
                     <div class="cutoff-card-row">
                         <label for="cutoffPctInput" class="cutoff-card-label" style="font-weight:600;">Zaman Barajı (%):</label>
@@ -1406,11 +1406,11 @@ async function openTimeCutoffModal() {
                 const gapSecs = e.adjusted_seconds - leaderSecs;
                 const gapStr = formatGapSecs(gapSecs);
                 html += `<tr>
-                    <td style="text-align:center;"><strong>${pos}</strong></td>
-                    <td style="text-align:center;">${e.bib_number}</td>
-                    <td>${fullName}</td>
-                    <td style="text-align:right;">${e.adjusted_time || '-'}</td>
-                    <td style="text-align:right;" class="gap-col">${gapStr}</td>
+                    <td style="text-align:center;"><strong>${escapeHtml(pos)}</strong></td>
+                    <td style="text-align:center;">${escapeHtml(e.bib_number)}</td>
+                    <td>${escapeHtml(fullName)}</td>
+                    <td style="text-align:right;">${escapeHtml(e.adjusted_time || '-')}</td>
+                    <td style="text-align:right;" class="gap-col">${escapeHtml(gapStr)}</td>
                 </tr>`;
             });
             tbody.innerHTML = html;
@@ -1765,7 +1765,7 @@ async function openPodiumModal() {
 
     function renderPodiumBlockHtml(block) {
         const top3 = block.athletes || [];
-        const catColor = block.color || '#3b82f6';
+        const catColor = escapeHtml(block.color || '#3b82f6');
         const hasSub = Boolean(block.subcategoryName);
 
         let headerHtml = '';

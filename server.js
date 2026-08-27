@@ -26,6 +26,8 @@ const CATEGORY_PALETTE = [
     '#ca8a04'  // Golden Ochre
 ];
 
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{3,4}$|^#[0-9a-fA-F]{6}$|^#[0-9a-fA-F]{8}$/;
+
 function getNextCategoryColor(existingCats = []) {
     const used = new Set((existingCats || []).map(c => (c.color || '').toLowerCase().trim()).filter(Boolean));
     for (const col of CATEGORY_PALETTE) {
@@ -1298,8 +1300,11 @@ app.post('/api/project/close', (req, res) => {
 app.delete('/api/project/:name', (req, res) => {
     const rawName = req.params.name;
     const val = validateProjectName(rawName);
-    if (!val.valid || !listProjects().includes(val.name)) {
-        return res.status(400).json({ error: `'${rawName}' adında bir yarış bulunamadı` });
+    if (!val.valid) {
+        return res.status(400).json({ error: val.reason });
+    }
+    if (!listProjects().includes(val.name)) {
+        return res.status(404).json({ error: `'${rawName}' adında bir yarış bulunamadı` });
     }
     const name = val.name;
     if (activeProjectName === name) activeProjectName = null;
@@ -1650,7 +1655,7 @@ app.post('/api/categories', requireActiveProject, (req, res) => {
 
     totDist = parseFloat(totDist.toFixed(2));
 
-    const assignedColor = (body.color && typeof body.color === 'string' && body.color.trim())
+    const assignedColor = (body.color && typeof body.color === 'string' && HEX_COLOR_REGEX.test(body.color.trim()))
         ? body.color.trim()
         : getNextCategoryColor(data.categories);
 
@@ -1683,7 +1688,7 @@ app.put('/api/categories/:id', requireActiveProject, (req, res) => {
     const isLap = config ? (config.is_lap_race !== false) : true;
 
     const idx = data.categories.findIndex(c => c.id === catId);
-    if (idx === -1) return res.status(400).json({ error: 'Kategori bulunamadı' });
+    if (idx === -1) return res.status(404).json({ error: 'Kategori bulunamadı' });
 
     const body = req.body || {};
     const cat = data.categories[idx];
@@ -1698,7 +1703,13 @@ app.put('/api/categories/:id', requireActiveProject, (req, res) => {
 
     if (body.start_time !== undefined) cat.start_time = body.start_time || null;
     if (body.start_interval !== undefined) cat.start_interval = parseInt(body.start_interval || 0, 10);
-    if (body.color !== undefined) cat.color = body.color;
+    if (body.color !== undefined) {
+        if (typeof body.color === 'string' && HEX_COLOR_REGEX.test(body.color.trim())) {
+            cat.color = body.color.trim();
+        } else {
+            cat.color = getNextCategoryColor(data.categories.filter(c => c.id !== catId));
+        }
+    }
     if (body.notes !== undefined) cat.notes = body.notes;
 
     if (isLap) {
@@ -1851,6 +1862,9 @@ app.delete('/api/categories/:id/subcategories/:subId', requireActiveProject, (re
     if (!cat) return res.status(404).json({ error: 'Ana kategori bulunamadı' });
 
     if (!Array.isArray(cat.subcategories)) cat.subcategories = [];
+    const subExists = cat.subcategories.some(s => s.id === subId);
+    if (!subExists) return res.status(404).json({ error: 'Alt kategori bulunamadı' });
+
     cat.subcategories = cat.subcategories.filter(s => s.id !== subId);
 
     // Clear subcategory_id for athletes assigned to this subcategory
@@ -1880,6 +1894,9 @@ app.post('/api/categories/:id/note', requireActiveProject, (req, res) => {
 app.delete('/api/categories/:id', requireActiveProject, (req, res) => {
     const catId = Number(req.params.id);
     const data = loadProjectData(activeProjectName);
+    const exists = data.categories.some(c => c.id === catId);
+    if (!exists) return res.status(404).json({ error: 'Kategori bulunamadı' });
+
     data.categories = data.categories.filter(c => c.id !== catId);
     sanitizeProjectData(data);
     data.athletes.forEach(athlete => {
@@ -2001,10 +2018,10 @@ app.post('/api/athletes', requireActiveProject, (req, res) => {
 
     let catId = body.category_id ? Number(body.category_id) : null;
     if (!catId || !data.categories.some(c => c.id === catId)) {
-        catId = data.categories.length > 0 ? data.categories[0].id : 1;
+        catId = data.categories.length > 0 ? data.categories[0].id : null;
     }
 
-    const cat = data.categories.find(c => c.id === catId);
+    const cat = catId ? data.categories.find(c => c.id === catId) : null;
     let subId = body.subcategory_id ? Number(body.subcategory_id) : null;
     if (subId && cat && Array.isArray(cat.subcategories)) {
         if (!cat.subcategories.some(s => s.id === subId)) {
@@ -2133,6 +2150,9 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
 app.delete('/api/athletes/:id', requireActiveProject, (req, res) => {
     const athleteId = Number(req.params.id);
     const data = loadProjectData(activeProjectName);
+    const exists = data.athletes.some(a => a.id === athleteId);
+    if (!exists) return res.status(404).json({ error: 'Sporcu bulunamadı' });
+
     data.athletes = data.athletes.filter(a => a.id !== athleteId);
     data.laps = data.laps.filter(l => l.athlete_id !== athleteId);
     saveProjectData(activeProjectName, data);
@@ -3319,11 +3339,12 @@ app.delete('/api/laps/:lap_id', requireActiveProject, (req, res) => {
     const lapId = Number(req.params.lap_id);
     const data = loadProjectData(activeProjectName);
     const lap = data.laps.find(l => l.id === lapId);
-    if (lap) {
-        lap.removed = true;
-        recalculateAthleteState(lap.athlete_id, data);
-        saveProjectData(activeProjectName, data);
+    if (!lap) {
+        return res.status(404).json({ error: 'Tur kaydı bulunamadı' });
     }
+    lap.removed = true;
+    recalculateAthleteState(lap.athlete_id, data);
+    saveProjectData(activeProjectName, data);
     res.json({ success: true });
 });
 

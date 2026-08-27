@@ -739,12 +739,12 @@ async function loadOpenRaceList() {
         const filePath = (isActive && activeProject.active_file_path) ? activeProject.active_file_path : '';
         row.innerHTML = `
             <td>
-                <div><strong>${name}</strong>${isActive ? ' <span style="background:#0284c7; color:#fff; font-size:10px; padding:2px 6px; border-radius:4px;">AÇIK</span>' : ''}</div>
-                ${filePath ? `<div style="font-size:11px; color:#6b7280; word-break:break-all; margin-top:2px;">${filePath}</div>` : ''}
+                <div><strong>${escapeHtml(name)}</strong>${isActive ? ' <span style="background:#0284c7; color:#fff; font-size:10px; padding:2px 6px; border-radius:4px;">AÇIK</span>' : ''}</div>
+                ${filePath ? `<div style="font-size:11px; color:#6b7280; word-break:break-all; margin-top:2px;">${escapeHtml(filePath)}</div>` : ''}
             </td>
             <td style="white-space:nowrap; text-align:right;">
-                <button class="btn btn-primary btn-open-race" data-name="${name}" ${isActive ? 'disabled' : ''}>Aç</button>
-                <button class="btn btn-danger btn-delete-race" data-name="${name}">Sil</button>
+                <button class="btn btn-primary btn-open-race" data-name="${escapeHtml(name)}" ${isActive ? 'disabled' : ''}>Aç</button>
+                <button class="btn btn-danger btn-delete-race" data-name="${escapeHtml(name)}">Sil</button>
             </td>
         `;
         body.appendChild(row);
@@ -1111,16 +1111,6 @@ document.getElementById('category-form')?.addEventListener('submit', async (e) =
     }
 });
 
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
-
 let isSubcategoryModalOpen = false;
 
 function openSubcategoryModal(categoryId, isEdit = false, subcatData = null) {
@@ -1261,10 +1251,11 @@ function renderCategories() {
         const row = document.createElement('tr');
         row.className = hasSubcategories ? 'category-main-row' : '';
         row.style.background = hasSubcategories ? 'var(--bg-surface, #ffffff)' : '';
+        const catColor = escapeHtml(cat.color || '#3b82f6');
         row.innerHTML = `
             <td>
                 <div style="display:flex; align-items:center; gap:8px;">
-                    <span style="display:inline-block; width:12px; height:12px; background:${cat.color}; border-radius:3px; flex-shrink:0;"></span>
+                    <span style="display:inline-block; width:12px; height:12px; background:${catColor}; border-radius:3px; flex-shrink:0;"></span>
                     <strong style="font-size:0.95rem; color:var(--text-primary);">${escapeHtml(cat.name)}</strong>
                     ${hasSubcategories ? `<span style="font-size:0.72rem; background:var(--accent-soft, rgba(79,70,229,0.1)); color:var(--accent, #4f46e5); padding:1px 6px; border-radius:4px; font-weight:600;">Ana Kategori</span>` : ''}
                 </div>
@@ -1273,7 +1264,7 @@ function renderCategories() {
             <td><strong>${distDisplay}</strong></td>
             <td>${cat.start_time || '-'}</td>
             <td>${cat.start_interval || 0}</td>
-            <td><span style="display:inline-block;width:14px;height:14px;background:${cat.color};border-radius:3px;"></span></td>
+            <td><span style="display:inline-block;width:14px;height:14px;background:${catColor};border-radius:3px;"></span></td>
             <td style="white-space:nowrap; text-align:right;">
                 ${hasSubcategories ? `<button class="btn btn-sm btn-outline btn-add-subcat" data-cat-id="${cat.id}" title="Bu kategoriye alt kategori ekle" style="margin-right:4px;">+ Alt Kategori</button>` : ''}
                 <button class="btn btn-sm btn-secondary btn-edit-category" data-id="${cat.id}">Düzenle</button>
@@ -1311,7 +1302,7 @@ function renderCategories() {
                         <td style="color:var(--text-muted); font-size:0.82rem;">${distDisplay} <span style="font-size:0.7rem;">(devralındı)</span></td>
                         <td style="color:var(--text-muted); font-size:0.82rem;">${cat.start_time || '-'}</td>
                         <td style="color:var(--text-muted); font-size:0.82rem;">${cat.start_interval || 0}</td>
-                        <td><span style="display:inline-block;width:10px;height:10px;background:${cat.color};border-radius:2px;opacity:0.6;"></span></td>
+                        <td><span style="display:inline-block;width:10px;height:10px;background:${catColor};border-radius:2px;opacity:0.6;"></span></td>
                         <td style="white-space:nowrap; text-align:right;">
                             <button class="btn btn-sm btn-secondary btn-subcat-edit" data-cat-id="${cat.id}" data-sub-id="${sub.id}" data-sub-name="${escapeHtml(sub.name)}">Düzenle</button>
                             <button class="btn btn-sm btn-danger btn-subcat-del" data-cat-id="${cat.id}" data-sub-id="${sub.id}" data-sub-name="${escapeHtml(sub.name)}">Sil</button>

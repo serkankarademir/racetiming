@@ -1134,7 +1134,7 @@ function renderCategoryTabs(categoryNames) {
     categoryNames.forEach(catName => {
         const isActive = catName.toLowerCase() === activeCategoryTab.toLowerCase();
         const catObj = dashboardCategoriesList.find(c => c.name.toLowerCase() === catName.toLowerCase());
-        const color = catObj?.color || '#4f46e5';
+        const color = escapeHtml(catObj?.color || '#4f46e5');
         const colorBarHtml = `<span class="category-tab-color-bar" style="background-color: ${color};"></span>`;
         tabsHtml += `<button type="button" class="category-tab ${isActive ? 'active' : ''}" data-category="${escapeHtml(catName)}">
             <span class="tab-name">${escapeHtml(catName)}</span>
