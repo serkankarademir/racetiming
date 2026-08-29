@@ -1,11 +1,13 @@
 import express from 'express';
+import http from 'http';
+import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import * as XLSX from 'xlsx';
 import AdmZip from 'adm-zip';
-import { generateStartListPDF, generateResultsPDF, generateDynamicPDF, generateDynamicExcel, generatePodiumPDF, setAttachmentHeader, formatResultForExport } from './pdfExport.js';
+import { generateStartListPDF, generateResultsPDF, generateDynamicPDF, generateDynamicExcel, generatePodiumPDF, generateUnicodeTestPDF, setAttachmentHeader, formatResultForExport } from './pdfExport.js';
 
 const CATEGORY_PALETTE = [
     '#2563eb', // Royal Blue
@@ -58,6 +60,7 @@ const __dirname = path.dirname(__filename);
 const upload = multer({ storage: multer.memoryStorage() });
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 
@@ -161,19 +164,229 @@ function getSafeBackupPath(projectName, backupFilename) {
 
 let activeProjectName = null;
 
-// Centralized Publication Architecture & State
+// ==========================================
+// Centralized Publication Architecture & Dedicated Server
+// ==========================================
+const GLOBAL_PUBLISH_SETTINGS_FILE = path.join(INSTANCE_DIR, 'publish_settings.json');
+const DEFAULT_PUBLISH_PORT = 5000;
+
+function getLocalIpAddress() {
+    try {
+        const interfaces = os.networkInterfaces();
+        for (const name of Object.keys(interfaces)) {
+            for (const iface of interfaces[name]) {
+                if (iface.family === 'IPv4' && !iface.internal) {
+                    if (/^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(iface.address)) {
+                        return iface.address;
+                    }
+                }
+            }
+        }
+        for (const name of Object.keys(interfaces)) {
+            for (const iface of interfaces[name]) {
+                if (iface.family === 'IPv4' && !iface.internal) {
+                    return iface.address;
+                }
+            }
+        }
+    } catch (e) {
+        console.error('[Network] Error resolving LAN IP:', e);
+    }
+    return '127.0.0.1';
+}
+
+function loadGlobalPublishSettings() {
+    if (fs.existsSync(GLOBAL_PUBLISH_SETTINGS_FILE)) {
+        try {
+            return JSON.parse(fs.readFileSync(GLOBAL_PUBLISH_SETTINGS_FILE, 'utf-8'));
+        } catch (e) {
+            console.error('[PublishingService] Error reading global publish settings:', e);
+        }
+    }
+    return null;
+}
+
+function saveGlobalPublishSettings(settings) {
+    try {
+        const data = {
+            mode: settings.mode || 'automatic',
+            interval: parseInt(settings.interval, 10) || 5,
+            destination: settings.destination || 'localhost',
+            port: parseInt(settings.port, 10) || DEFAULT_PUBLISH_PORT,
+            remoteUrl: settings.remoteUrl || '',
+            apiKey: settings.apiKey || ''
+        };
+        atomicWriteJsonSync(GLOBAL_PUBLISH_SETTINGS_FILE, data);
+    } catch (e) {
+        console.error('[PublishingService] Error saving global publish settings:', e);
+    }
+}
+
+const initialGlobalSettings = loadGlobalPublishSettings() || {};
+
 let publicationState = {
     active: false,
-    mode: 'automatic',       // 'automatic' | 'manual'
-    interval: 5,             // seconds
-    destination: 'localhost', // 'localhost' | 'remote'
-    port: 4880,              // default port 4880
-    remoteUrl: '',
-    apiKey: '',
+    mode: initialGlobalSettings.mode || 'automatic',
+    interval: parseInt(initialGlobalSettings.interval, 10) || 5,
+    destination: initialGlobalSettings.destination || 'localhost',
+    port: parseInt(initialGlobalSettings.port, 10) || DEFAULT_PUBLISH_PORT,
+    remoteUrl: initialGlobalSettings.remoteUrl || '',
+    apiKey: initialGlobalSettings.apiKey || '',
     lastPublishedAt: null,
-    publishedPayload: null
+    publishedPayload: null,
+    listeningPort: null,
+    lastError: null
 };
+
 let publicationTimer = null;
+let publicationHttpServer = null;
+
+// Dedicated Express Application for Web Publication (Live Results Only)
+const publicationApp = express();
+publicationApp.disable('x-powered-by');
+publicationApp.set('view engine', 'ejs');
+publicationApp.set('views', path.join(__dirname, 'views'));
+
+// Security Headers & Scoped CORS Middleware for Public Server
+publicationApp.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    // CORS is allowed ONLY for read-only public endpoints
+    if (req.path.startsWith('/api/public/') || req.path === '/api/results/export') {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Timezone');
+        if (req.method === 'OPTIONS') {
+            return res.sendStatus(204);
+        }
+    }
+    next();
+});
+
+// Whitelist of allowed public routes on publication server
+const ALLOWED_PUBLIC_ROUTES = new Set([
+    '/',
+    '/public-results',
+    '/api/public/results-data',
+    '/api/publish/status',
+    '/api/health',
+    '/api/results/export'
+]);
+
+// Strict Whitelist Enforcement Middleware
+publicationApp.use((req, res, next) => {
+    const method = req.method.toUpperCase();
+    const cleanPath = (req.path.length > 1 && req.path.endsWith('/')) ? req.path.slice(0, -1) : req.path;
+
+    // 1. Static files whitelist (/static/*)
+    if (cleanPath.startsWith('/static/')) {
+        if (method === 'GET' || method === 'HEAD') {
+            return next();
+        }
+        return res.status(405).type('text/plain').send('Method Not Allowed');
+    }
+
+    // 2. Whitelisted public endpoints
+    if (ALLOWED_PUBLIC_ROUTES.has(cleanPath)) {
+        if (method === 'GET' || method === 'HEAD') {
+            return next();
+        }
+        // /api/results/export may accept POST with table column configurations
+        if (cleanPath === '/api/results/export' && method === 'POST') {
+            return next();
+        }
+        return res.status(405).type('text/plain').send('Method Not Allowed');
+    }
+
+    // 3. Reject all other non-whitelisted paths (admin pages, admin APIs, DB files, dotfiles, etc.)
+    if (cleanPath.startsWith('/api/')) {
+        return res.status(404).json({ error: 'Bulunamadı' });
+    }
+    return res.status(404).type('text/plain').send('404 Not Found');
+});
+
+// Safe static asset serving (no dotfiles, no directory browsing, no fallthrough)
+publicationApp.use('/static', express.static(path.join(__dirname, 'static'), {
+    dotfiles: 'ignore',
+    index: false,
+    maxAge: '1d',
+    fallthrough: false
+}));
+
+publicationApp.use(express.json({ limit: '10mb' }));
+publicationApp.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+publicationApp.use((req, res, next) => {
+    let clientTz = req.headers['x-timezone'] || req.query?.timezone || req.query?.tz || req.query?.timeZone;
+    const validTz = TimeService.validateTimeZone(clientTz);
+    req.timeZone = validTz || (process.env.TZ ? TimeService.validateTimeZone(process.env.TZ) : null) || TimeService.getTimeZone();
+    next();
+});
+
+publicationApp.get('/', (req, res) => {
+    res.redirect('/public-results');
+});
+
+publicationApp.get('/public-results', (req, res) => {
+    const activeConfig = activeProjectName ? loadProjectConfig(activeProjectName) : null;
+    res.render('public_results', {
+        isPublished: Boolean(publicationState.active),
+        activeConfig: activeConfig,
+        activeProjectName: activeProjectName,
+        publicationState: publicationState
+    });
+});
+
+publicationApp.get('/api/public/results-data', (req, res) => {
+    if (!publicationState.active) {
+        return res.json({ isPublished: false });
+    }
+    if (!publicationState.publishedPayload) {
+        publicationState.publishedPayload = getPublishedResultsPayload();
+    }
+    res.json({
+        isPublished: true,
+        lastPublishedAt: publicationState.lastPublishedAt,
+        data: publicationState.publishedPayload
+    });
+});
+
+publicationApp.get('/api/publish/status', (req, res) => {
+    const lanIp = getLocalIpAddress();
+    const port = publicationState.port || DEFAULT_PUBLISH_PORT;
+    const isListening = Boolean(publicationHttpServer && publicationHttpServer.listening);
+    res.json({
+        isPublished: Boolean(publicationState.active),
+        port: port,
+        listeningPort: publicationState.listeningPort,
+        serverRunning: isListening,
+        lanIp: lanIp,
+        localUrl: `http://localhost:${port}/public-results`,
+        lanUrl: `http://${lanIp}:${port}/public-results`,
+        activeProject: activeProjectName
+    });
+});
+
+publicationApp.get('/api/health', (req, res) => {
+    res.json({
+        status: 'ok',
+        service: 'public-results-server',
+        port: publicationState.port,
+        listeningPort: publicationState.listeningPort,
+        active: publicationState.active
+    });
+});
+
+// Production-safe error handler for publication server
+publicationApp.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (req.path.startsWith('/api/')) {
+        return res.status(err.status || 500).json({ error: 'İstek işlenirken bir hata oluştu' });
+    }
+    return res.status(err.status || 500).type('text/plain').send('404 Not Found');
+});
 
 function stopPublicationTimer() {
     if (publicationTimer) {
@@ -190,6 +403,93 @@ function startPublicationTimer() {
             await executePublishPush();
         }, intervalMs);
     }
+}
+
+function startPublicationServer(portToUse) {
+    return new Promise((resolve, reject) => {
+        const port = Number(portToUse) || publicationState.port || DEFAULT_PUBLISH_PORT;
+
+        if (isNaN(port) || port < 1 || port > 65535) {
+            return reject(new Error('Geçersiz port numarası. 1 ile 65535 arasında bir port girin.'));
+        }
+
+        // If a server is already listening on this exact port, resolve immediately
+        if (publicationHttpServer && publicationHttpServer.listening) {
+            const addr = publicationHttpServer.address();
+            if (addr && addr.port === port) {
+                publicationState.active = true;
+                publicationState.port = port;
+                publicationState.listeningPort = port;
+                publicationState.lastError = null;
+                return resolve({ port, alreadyRunning: true });
+            }
+            try {
+                publicationHttpServer.close();
+            } catch (e) {
+                console.error('[PublicationServer] Error closing previous publication server:', e);
+            }
+            publicationHttpServer = null;
+        }
+
+        const server = http.createServer(publicationApp);
+        let responded = false;
+
+        server.on('error', (err) => {
+            if (!responded) {
+                responded = true;
+                publicationHttpServer = null;
+                publicationState.active = false;
+                publicationState.listeningPort = null;
+                publicationState.lastError = err.message;
+                stopPublicationTimer();
+
+                if (err.code === 'EADDRINUSE') {
+                    return reject(new Error(`Port ${port} başka bir uygulama tarafından kullanılıyor.`));
+                } else if (err.code === 'EACCES') {
+                    return reject(new Error(`Port ${port} için erişim yetkisi yetersiz (1024 altındaki portlar yönetici yetkisi gerektirebilir).`));
+                } else {
+                    return reject(new Error(`Yayın sunucusu başlatılamadı: ${err.message}`));
+                }
+            }
+        });
+
+        server.listen(port, '0.0.0.0', () => {
+            if (!responded) {
+                responded = true;
+                publicationHttpServer = server;
+                publicationState.active = true;
+                publicationState.port = port;
+                publicationState.listeningPort = port;
+                publicationState.lastError = null;
+                startPublicationTimer();
+                executePublishPush();
+                console.log(`[PublicationServer] Live results publication server listening on http://0.0.0.0:${port}`);
+                return resolve({ port, alreadyRunning: false });
+            }
+        });
+    });
+}
+
+function stopPublicationServer() {
+    return new Promise((resolve) => {
+        stopPublicationTimer();
+        publicationState.active = false;
+        publicationState.listeningPort = null;
+        if (publicationHttpServer) {
+            try {
+                publicationHttpServer.close(() => {
+                    publicationHttpServer = null;
+                    console.log('[PublicationServer] Live results publication server stopped.');
+                    resolve();
+                });
+                return;
+            } catch (e) {
+                console.error('[PublicationServer] Error closing server:', e);
+                publicationHttpServer = null;
+            }
+        }
+        resolve();
+    });
 }
 
 function getPublishedResultsPayload() {
@@ -280,6 +580,9 @@ function getPublishedResultsPayload() {
             date: cfg.race_date || '',
             start_time: cfg.start_time || '',
             race_type: cfg.race_type || '',
+            is_lap_race: cfg.is_lap_race !== false,
+            is_time_trial: Boolean(cfg.is_time_trial),
+            has_subcategories: Boolean(cfg.has_subcategories),
             organizer: cfg.organizer || '',
             city: cfg.city || '',
             description: cfg.description || '',
@@ -338,14 +641,22 @@ async function executePublishPush() {
 }
 
 function syncPublishingConfigFromProject(cfg) {
+    const globalSettings = loadGlobalPublishSettings() || {};
     if (cfg && cfg.publishingSettings) {
-        publicationState.mode = cfg.publishingSettings.mode || 'automatic';
-        publicationState.interval = parseInt(cfg.publishingSettings.interval, 10) || 5;
-        publicationState.destination = cfg.publishingSettings.destination || 'localhost';
-        publicationState.port = parseInt(cfg.publishingSettings.port, 10) || 4880;
-        publicationState.remoteUrl = cfg.publishingSettings.remoteUrl || '';
-        publicationState.apiKey = cfg.publishingSettings.apiKey || '';
+        publicationState.mode = cfg.publishingSettings.mode || globalSettings.mode || 'automatic';
+        publicationState.interval = parseInt(cfg.publishingSettings.interval, 10) || parseInt(globalSettings.interval, 10) || 5;
+        publicationState.destination = cfg.publishingSettings.destination || globalSettings.destination || 'localhost';
+        publicationState.port = parseInt(cfg.publishingSettings.port, 10) || parseInt(globalSettings.port, 10) || DEFAULT_PUBLISH_PORT;
+        publicationState.remoteUrl = cfg.publishingSettings.remoteUrl !== undefined ? cfg.publishingSettings.remoteUrl : (globalSettings.remoteUrl || '');
+        publicationState.apiKey = cfg.publishingSettings.apiKey !== undefined ? cfg.publishingSettings.apiKey : (globalSettings.apiKey || '');
         publicationState.lastPublishedAt = cfg.publishingSettings.lastPublishedAt || null;
+    } else {
+        if (globalSettings.mode) publicationState.mode = globalSettings.mode;
+        if (globalSettings.interval) publicationState.interval = parseInt(globalSettings.interval, 10) || 5;
+        if (globalSettings.destination) publicationState.destination = globalSettings.destination;
+        if (globalSettings.port) publicationState.port = parseInt(globalSettings.port, 10) || DEFAULT_PUBLISH_PORT;
+        if (globalSettings.remoteUrl) publicationState.remoteUrl = globalSettings.remoteUrl;
+        if (globalSettings.apiKey) publicationState.apiKey = globalSettings.apiKey;
     }
 }
 const RECENT_PROJECTS_FILE = path.join(INSTANCE_DIR, 'recent_projects.json');
@@ -418,6 +729,9 @@ function getDataFile(name) {
     return path.join(getProjectDir(name), 'data.json');
 }
 
+const warnedConfigFiles = new Set();
+const warnedClockFiles = new Set();
+
 function loadProjectConfig(name) {
     const file = getConfigFile(name);
     if (!fs.existsSync(file)) return null;
@@ -428,6 +742,10 @@ function loadProjectConfig(name) {
         }
         return cfg;
     } catch (e) {
+        if (!warnedConfigFiles.has(file)) {
+            warnedConfigFiles.add(file);
+            console.warn(`[RaceConfig] Failed to parse config.json for project '${name}' (${file}):`, e.message);
+        }
         return null;
     }
 }
@@ -435,9 +753,7 @@ function loadProjectConfig(name) {
 function syncActiveUmutFile(name) {
     if (!name) return;
     try {
-        const file = getConfigFile(name);
-        if (!fs.existsSync(file)) return;
-        const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        const cfg = loadProjectConfig(name);
         if (cfg && cfg.active_file_path) {
             const data = loadProjectData(name);
             const clock = loadClockState(name);
@@ -465,6 +781,10 @@ function loadClockState(name) {
     try {
         return JSON.parse(fs.readFileSync(file, 'utf-8'));
     } catch (e) {
+        if (!warnedClockFiles.has(file)) {
+            warnedClockFiles.add(file);
+            console.warn(`[ClockState] Failed to parse clock.json for project '${name}' (${file}):`, e.message);
+        }
         return { running: false, start_timestamp: null, frozen_elapsed_seconds: 0.0 };
     }
 }
@@ -2111,7 +2431,7 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
     if (body.category_id !== undefined) {
         let catId = body.category_id ? Number(body.category_id) : null;
         if (!catId || !data.categories.some(c => c.id === catId)) {
-            catId = data.categories.length > 0 ? data.categories[0].id : 1;
+            catId = data.categories.length > 0 ? data.categories[0].id : null;
         }
         data.athletes[idx].category_id = catId;
     }
@@ -2145,6 +2465,24 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
         print_start_time: data.athletes[idx].print_start_time || data.athletes[idx].saat || null,
         saat: data.athletes[idx].print_start_time || data.athletes[idx].saat || null
     });
+});
+
+app.delete('/api/athletes/all', requireActiveProject, (req, res) => {
+    const data = loadProjectData(activeProjectName);
+    const prevCount = (data.athletes || []).length;
+    data.athletes = [];
+    data.laps = [];
+    saveProjectData(activeProjectName, data);
+    res.json({ success: true, deletedCount: prevCount });
+});
+
+app.delete('/api/athletes', requireActiveProject, (req, res) => {
+    const data = loadProjectData(activeProjectName);
+    const prevCount = (data.athletes || []).length;
+    data.athletes = [];
+    data.laps = [];
+    saveProjectData(activeProjectName, data);
+    res.json({ success: true, deletedCount: prevCount });
 });
 
 app.delete('/api/athletes/:id', requireActiveProject, (req, res) => {
@@ -2489,7 +2827,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                 categoryId = parentCatObj.id;
             } else {
                 parentCatObj = data.categories.length > 0 ? data.categories[0] : null;
-                categoryId = parentCatObj ? parentCatObj.id : 1;
+                categoryId = parentCatObj ? parentCatObj.id : null;
             }
 
             let subcategoryId = null;
@@ -4172,7 +4510,10 @@ app.get('/api/results/fastest-laps', requireActiveProject, (req, res) => {
     res.json(splits.slice(0, 10));
 });
 
-app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProject, (req, res) => {
+function handlePodiumExport(req, res) {
+    if (!activeProjectName) {
+        return res.status(400).json({ error: 'Aktif bir yarış projesi bulunamadı.' });
+    }
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category || req.body?.category || '';
@@ -4254,9 +4595,12 @@ app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProje
         timeZone: req.timeZone,
         printTime: clientPrintTime
     });
-});
+}
 
-app.all('/api/results/export', requireActiveProject, (req, res) => {
+function handleResultsExport(req, res) {
+    if (!activeProjectName) {
+        return res.status(400).json({ error: 'Aktif bir yarış projesi bulunamadı.' });
+    }
     const data = loadProjectData(activeProjectName);
     const config = loadProjectConfig(activeProjectName);
     const categoryName = req.query.category || req.body?.category || '';
@@ -4476,7 +4820,12 @@ app.all('/api/results/export', requireActiveProject, (req, res) => {
             timeZone: req.timeZone
         });
     }
-});
+}
+
+app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProject, handlePodiumExport);
+
+app.all('/api/results/export', requireActiveProject, handleResultsExport);
+publicationApp.all('/api/results/export', handleResultsExport);
 
 // --- Logs API ---
 app.get('/api/logs', requireActiveProject, (req, res) => {
@@ -4844,15 +5193,24 @@ app.get('/api/logs/athlete/:athlete_id', requireActiveProject, (req, res) => {
 // WEB PUBLICATION API
 // ==========================================
 app.get('/api/publish/status', (req, res) => {
+    const lanIp = getLocalIpAddress();
+    const port = publicationState.port || DEFAULT_PUBLISH_PORT;
+    const isListening = Boolean(publicationHttpServer && publicationHttpServer.listening);
     res.json({
         isPublished: Boolean(publicationState.active),
         publicationState: publicationState,
-        port: publicationState.port || 4880,
-        activeProject: activeProjectName
+        port: port,
+        listeningPort: publicationState.listeningPort,
+        serverRunning: isListening,
+        lanIp: lanIp,
+        localUrl: `http://localhost:${port}/public-results`,
+        lanUrl: `http://${lanIp}:${port}/public-results`,
+        activeProject: activeProjectName,
+        lastError: publicationState.lastError
     });
 });
 
-app.post('/api/publish/config', (req, res) => {
+app.post('/api/publish/config', async (req, res) => {
     const { mode, interval, destination, port, remoteUrl, apiKey } = req.body || {};
 
     if (mode && !['automatic', 'manual'].includes(mode)) {
@@ -4871,10 +5229,16 @@ app.post('/api/publish/config', (req, res) => {
         return res.status(400).json({ error: 'Geçersiz yayın lokasyonu.' });
     }
 
+    let portChanged = false;
+    let oldPort = publicationState.port;
+
     if (port !== undefined) {
         const parsedPort = parseInt(port, 10);
         if (isNaN(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-            return res.status(400).json({ error: 'Geçerli bir port numarası giriniz (1-65535).' });
+            return res.status(400).json({ error: 'Geçersiz port numarası. 1 ile 65535 arasında bir port girin.' });
+        }
+        if (parsedPort !== publicationState.port) {
+            portChanged = true;
         }
         publicationState.port = parsedPort;
     }
@@ -4884,7 +5248,10 @@ app.post('/api/publish/config', (req, res) => {
     if (remoteUrl !== undefined) publicationState.remoteUrl = (remoteUrl || '').trim();
     if (apiKey !== undefined) publicationState.apiKey = (apiKey || '').trim();
 
-    // Persist to active project config
+    // Persist globally
+    saveGlobalPublishSettings(publicationState);
+
+    // Persist to active project config if open
     if (activeProjectName) {
         const cfg = loadProjectConfig(activeProjectName) || { name: activeProjectName };
         cfg.publishingSettings = {
@@ -4898,19 +5265,36 @@ app.post('/api/publish/config', (req, res) => {
         saveProjectConfig(activeProjectName, cfg);
     }
 
-    // Refresh timer if publication is active
-    if (publicationState.active) {
+    // If server is currently active and port changed, restart on the new port
+    if (publicationState.active && (portChanged || !publicationHttpServer)) {
+        try {
+            await startPublicationServer(publicationState.port);
+        } catch (err) {
+            return res.status(400).json({
+                error: err.message || `Port ${publicationState.port} başlatılamadı.`,
+                port: publicationState.port,
+                publicationState: publicationState
+            });
+        }
+    } else if (publicationState.active) {
         startPublicationTimer();
     }
 
+    const lanIp = getLocalIpAddress();
     res.json({
         success: true,
         publicationState: publicationState,
+        port: publicationState.port,
+        listeningPort: publicationState.listeningPort,
+        serverRunning: Boolean(publicationHttpServer && publicationHttpServer.listening),
+        lanIp: lanIp,
+        localUrl: `http://localhost:${publicationState.port}/public-results`,
+        lanUrl: `http://${lanIp}:${publicationState.port}/public-results`,
         message: 'Yayın ayarları kaydedildi.'
     });
 });
 
-app.post('/api/publish/toggle', (req, res) => {
+app.post('/api/publish/toggle', async (req, res) => {
     if (!activeProjectName) {
         return res.status(400).json({ error: 'Yayın başlatmak için önce bir yarış açmalısınız.' });
     }
@@ -4919,30 +5303,44 @@ app.post('/api/publish/toggle', (req, res) => {
         ? Boolean(req.body.active) 
         : !publicationState.active;
 
+    const targetPort = publicationState.port || DEFAULT_PUBLISH_PORT;
+
     if (requestedState) {
-        const port = publicationState.port || 4880;
-        if (port < 1 || port > 65535) {
-            return res.status(400).json({ error: 'Geçersiz port numarası.' });
+        if (targetPort < 1 || targetPort > 65535) {
+            return res.status(400).json({ error: 'Geçersiz port numarası. 1 ile 65535 arasında bir port girin.' });
         }
 
-        publicationState.active = true;
-        startPublicationTimer();
-        executePublishPush();
+        try {
+            await startPublicationServer(targetPort);
+        } catch (err) {
+            return res.status(400).json({
+                error: err.message || `Port ${targetPort} başlatılamadı.`,
+                port: targetPort,
+                publicationState: publicationState
+            });
+        }
 
+        const lanIp = getLocalIpAddress();
         return res.json({
             success: true,
             isPublished: true,
             publicationState: publicationState,
-            message: `Yayın başlatıldı. Sonuçlar port ${port} üzerinden yayında.`
+            port: publicationState.port,
+            listeningPort: publicationState.listeningPort,
+            lanIp: lanIp,
+            localUrl: `http://localhost:${publicationState.port}/public-results`,
+            lanUrl: `http://${lanIp}:${publicationState.port}/public-results`,
+            message: `Yayın başlatıldı. Sonuçlar port ${publicationState.port} üzerinden yayında.`
         });
     } else {
-        publicationState.active = false;
-        stopPublicationTimer();
+        await stopPublicationServer();
 
         return res.json({
             success: true,
             isPublished: false,
             publicationState: publicationState,
+            port: publicationState.port,
+            listeningPort: null,
             message: 'Yayın durduruldu.'
         });
     }
@@ -5075,6 +5473,15 @@ app.put('/api/laps/:lap_id', requireActiveProject, (req, res) => {
     res.json({ success: true, lap });
 });
 
+// --- Internal PDF Unicode Test Endpoint ---
+app.get('/api/test/pdf-unicode', (req, res) => {
+    try {
+        generateUnicodeTestPDF(res);
+    } catch (e) {
+        res.status(500).json({ error: 'PDF Unicode test failed: ' + e.message });
+    }
+});
+
 // --- Project ZIP Export ---
 app.get('/api/export-zip', (req, res) => {
     try {
@@ -5082,8 +5489,8 @@ app.get('/api/export-zip', (req, res) => {
         const rootDir = __dirname;
         const filesToInclude = [
             'server.js', 'package.json', 'README.md', 'metadata.json', 'pdfExport.js',
-            'timeService.js',
-            'views', 'static', 'projects', 'instance'
+            'timeService.js', 'umutService.js',
+            'fonts', 'views', 'static', 'projects', 'instance'
         ];
 
         filesToInclude.forEach(item => {
@@ -5107,6 +5514,16 @@ app.get('/api/export-zip', (req, res) => {
     }
 });
 
-app.listen(PORT, HOST, () => {
+const mainServer = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
+});
+
+process.on('SIGINT', async () => {
+    await stopPublicationServer();
+    process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+    await stopPublicationServer();
+    process.exit(0);
 });

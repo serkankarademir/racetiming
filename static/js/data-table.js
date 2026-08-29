@@ -120,7 +120,8 @@ function createDataTable(container, { pageKey, columns: baseColumns, getRows, ro
 
         rows.forEach((row, index) => {
             const cls = rowClass ? rowClass(row) : '';
-            html += `<tr${cls ? ` class="${cls}"` : ''}>`;
+            const rowIdAttr = (row && row.id !== undefined && row.id !== null) ? ` data-id="${row.id}"` : '';
+            html += `<tr${rowIdAttr}${cls ? ` class="${cls}"` : ''}>`;
             columns.forEach(col => {
                 const rawVal = row[col.key];
                 let cellVal;

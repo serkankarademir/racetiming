@@ -46,6 +46,9 @@ async function api(path, options = {}) {
 }
 
 async function loadRaceType() {
+    if (window.IS_PUBLIC_VIEW) {
+        return;
+    }
     const projectData = await api('/api/project');
     if (projectData && projectData.active) {
         activeProjectConfig = projectData.active;
@@ -1101,6 +1104,35 @@ async function loadAndRenderResults() {
         const payload = pubData.data;
         if (payload.categories) {
             activeCategories = payload.categories;
+        }
+        if (payload.race) {
+            activeProjectConfig = {
+                ...(activeProjectConfig || {}),
+                ...payload.race
+            };
+            window.activeProjectConfig = activeProjectConfig;
+            isLapRace = payload.race.is_lap_race !== false;
+
+            const nameElem = document.getElementById('public-race-name');
+            if (nameElem && payload.race.name) {
+                nameElem.textContent = payload.race.name;
+            }
+
+            const structElem = document.getElementById('public-race-structure-val');
+            if (structElem) {
+                let structVal = 'Turlu';
+                if (payload.race.is_time_trial) {
+                    structVal = 'Zamana Karşı';
+                } else if (payload.race.is_lap_race === false) {
+                    structVal = 'Tek Geçişli';
+                }
+                structElem.textContent = structVal;
+            }
+
+            const dateElem = document.getElementById('public-race-date-val');
+            if (dateElem && payload.race.date) {
+                dateElem.textContent = payload.race.date;
+            }
         }
 
         if (view === 'category') {

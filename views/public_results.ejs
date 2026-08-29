@@ -1,13 +1,28 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Canlı Sonuçlar - <%= typeof activeConfig !== 'undefined' && activeConfig ? activeConfig.name : 'Yarış Yönetim Sistemi' %></title>
-    <link rel="stylesheet" href="/static/css/app.css">
-    <link rel="stylesheet" href="/static/css/style.css">
-    <script src="/static/js/icons.js"></script>
+    <title>Canlı Sonuçlar - <%= (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.name) ? activeConfig.name : 'Yarış Takip' %></title>
+    
+    <!-- Theme pre-init to prevent flash of wrong theme -->
     <script>
+        (function() {
+            try {
+                var savedTheme = localStorage.getItem('public_results_theme');
+                var theme = (savedTheme === 'light' || savedTheme === 'dark') ? savedTheme : 'dark';
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+            try {
+                var tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
+                if (tz) {
+                    window.clientTZ = tz;
+                    document.cookie = 'app_timezone=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; SameSite=Lax';
+                }
+            } catch (e) {}
+        })();
         function escapeHtml(str) {
             if (str == null) return '';
             return String(str)
@@ -18,122 +33,887 @@
                 .replace(/'/g, '&#39;');
         }
         window.escapeHtml = escapeHtml;
-        (function() {
-            try {
-                var tz = (typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
-                if (tz) {
-                    window.clientTZ = tz;
-                    document.cookie = 'app_timezone=' + encodeURIComponent(tz) + '; path=/; max-age=31536000; SameSite=Lax';
-                }
-            } catch (e) {}
-        })();
     </script>
+
+    <link rel="stylesheet" href="/static/css/app.css">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="/static/js/icons.js"></script>
     <script src="/static/js/report-filename.js"></script>
     <script src="/static/js/column-manager.js"></script>
+
     <style>
-        body { background: var(--bg-base); color: var(--text-primary); margin: 0; padding: 0; font-family: var(--font-sans); }
-        .public-header { background: var(--bg-surface-1); border-bottom: 1px solid var(--border-subtle); padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
-        .public-title-group { display: flex; align-items: center; gap: 16px; }
-        .public-logo { max-height: 48px; max-width: 120px; object-fit: contain; }
-        .public-race-title { font-size: 1.25rem; font-weight: 700; color: var(--text-primary); margin: 0; }
-        .public-race-sub { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
-        .public-status-badge { background: #16a34a; color: #fff; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 4px; }
-        .public-status-dot { width: 6px; height: 6px; background: #fff; border-radius: 50%; animation: pulse 1.5s infinite; }
-        @keyframes pulse { 0% { opacity: 0.3; } 50% { opacity: 1; } 100% { opacity: 0.3; } }
-        .public-body { max-width: 1400px; margin: 0 auto; padding: 20px; }
-        .public-offline-card { text-align: center; padding: 60px 20px; background: var(--bg-surface-1); border: 1px solid var(--border-subtle); border-radius: 12px; margin-top: 40px; }
-        .public-offline-icon { width: 64px; height: 64px; color: var(--text-muted); margin-bottom: 16px; }
+        /* ==========================================================================
+           PUBLIC LIVE RESULTS - CLEAN, MODERN, PROFESSIONAL THEME SYSTEM
+           ========================================================================== */
+        
+        :root, html[data-theme="dark"] {
+            --bg-app: #090d16;
+            --bg-surface: #111827;
+            --bg-surface-2: #1f2937;
+            --bg-elevated: #243044;
+            --bg-input: #1e293b;
+            --border: #334155;
+            --border-subtle: #1f293d;
+            --text: #f3f4f6;
+            --text-muted: #9ca3af;
+            --text-faint: #6b7280;
+            --accent: #3b82f6;
+            --accent-dark: #2563eb;
+            --accent-soft: rgba(59, 130, 246, 0.15);
+            --success: #22c55e;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+
+            /* Public Component Theme Variables */
+            --pub-nav-bg: #111827;
+            --pub-nav-border: #1f293d;
+            --pub-hero-bg: #111827;
+            --pub-hero-border: #1f293d;
+            --pub-card-shadow: 0 1px 3px rgba(0,0,0,0.3);
+            
+            /* Yapı Tipi adaptive colors (Dark theme: light high-contrast sky blue) */
+            --pub-structure-bg: rgba(59, 130, 246, 0.18);
+            --pub-structure-text: #93c5fd;
+            --pub-structure-border: rgba(147, 197, 253, 0.35);
+
+            /* Meta badges */
+            --pub-tag-bg: #1f2937;
+            --pub-tag-text: #e5e7eb;
+            --pub-tag-border: #374151;
+
+            /* Theme switch toggle */
+            --pub-toggle-bg: #1f2937;
+            --pub-toggle-border: #374151;
+            --pub-toggle-btn-color: #9ca3af;
+            --pub-toggle-btn-hover: #e5e7eb;
+            --pub-toggle-active-bg: #374151;
+            --pub-toggle-active-text: #ffffff;
+            --pub-toggle-active-border: #4b5563;
+
+            /* Table striping */
+            --pub-table-zebra: #161f30;
+            --pub-table-hover: #1e293b;
+        }
+
+        html[data-theme="light"] {
+            --bg-app: #f8fafc;
+            --bg-surface: #ffffff;
+            --bg-surface-2: #f1f5f9;
+            --bg-elevated: #e2e8f0;
+            --bg-input: #ffffff;
+            --border: #cbd5e1;
+            --border-subtle: #e2e8f0;
+            --text: #0f172a;
+            --text-muted: #475569;
+            --text-faint: #64748b;
+            --accent: #2563eb;
+            --accent-dark: #1d4ed8;
+            --accent-soft: rgba(37, 99, 235, 0.08);
+            --success: #16a34a;
+            --danger: #dc2626;
+            --warning: #d97706;
+
+            /* Public Component Theme Variables */
+            --pub-nav-bg: #ffffff;
+            --pub-nav-border: #e2e8f0;
+            --pub-hero-bg: #ffffff;
+            --pub-hero-border: #e2e8f0;
+            --pub-card-shadow: 0 1px 3px rgba(0,0,0,0.06);
+
+            /* Yapı Tipi adaptive colors (Light theme: deep navy high-contrast blue) */
+            --pub-structure-bg: #eff6ff;
+            --pub-structure-text: #1e40af;
+            --pub-structure-border: #bfdbfe;
+
+            /* Meta badges */
+            --pub-tag-bg: #f1f5f9;
+            --pub-tag-text: #334155;
+            --pub-tag-border: #cbd5e1;
+
+            /* Theme switch toggle */
+            --pub-toggle-bg: #f1f5f9;
+            --pub-toggle-border: #cbd5e1;
+            --pub-toggle-btn-color: #64748b;
+            --pub-toggle-btn-hover: #0f172a;
+            --pub-toggle-active-bg: #ffffff;
+            --pub-toggle-active-text: #0f172a;
+            --pub-toggle-active-border: #94a3b8;
+
+            /* Table striping */
+            --pub-table-zebra: #f8fafc;
+            --pub-table-hover: #f1f5f9;
+        }
+
+        /* Base Body Reset */
+        body {
+            background-color: var(--bg-app);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        /* Top Navbar */
+        .pub-navbar {
+            background-color: var(--pub-nav-bg);
+            border-bottom: 1px solid var(--pub-nav-border);
+            padding: 10px 20px;
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .pub-navbar-inner {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .pub-nav-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .pub-app-brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: var(--text);
+            letter-spacing: -0.01em;
+            text-decoration: none;
+        }
+
+        .pub-app-brand svg {
+            width: 20px;
+            height: 20px;
+            color: var(--accent);
+        }
+
+        .pub-live-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 10px;
+            border-radius: 9999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .pub-live-pill.active {
+            background-color: rgba(34, 197, 94, 0.15);
+            color: #22c55e;
+            border: 1px solid rgba(34, 197, 94, 0.3);
+        }
+
+        .pub-live-pill.offline {
+            background-color: rgba(239, 68, 68, 0.15);
+            color: #ef4444;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .pub-live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: currentColor;
+            display: inline-block;
+        }
+
+        .pub-live-pill.active .pub-live-dot {
+            animation: pubPulse 1.8s infinite ease-in-out;
+        }
+
+        @keyframes pubPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.3; transform: scale(0.85); }
+        }
+
+        .pub-nav-right {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        /* Compact Theme Toggle */
+        .pub-theme-toggle {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px;
+            background-color: var(--pub-toggle-bg);
+            border: 1px solid var(--pub-toggle-border);
+            border-radius: 8px;
+            user-select: none;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
+        }
+
+        .pub-theme-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 10px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--pub-toggle-btn-color);
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            line-height: 1;
+        }
+
+        .pub-theme-btn:hover {
+            color: var(--pub-toggle-btn-hover);
+        }
+
+        .pub-theme-btn.active {
+            background-color: var(--pub-toggle-active-bg);
+            color: var(--pub-toggle-active-text);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+            border: 1px solid var(--pub-toggle-active-border);
+        }
+
+        .pub-theme-btn .theme-icon {
+            font-size: 0.9rem;
+            line-height: 1;
+        }
+
+        /* Export buttons */
+        .pub-btn-export {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            font-size: 0.80rem;
+            font-weight: 600;
+            color: var(--text);
+            background-color: var(--bg-surface-2);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            text-decoration: none;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            line-height: 1;
+        }
+
+        .pub-btn-export:hover {
+            background-color: var(--bg-elevated);
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .pub-btn-export svg {
+            width: 14px;
+            height: 14px;
+        }
+
+        .pub-logo-img {
+            max-height: 38px;
+            max-width: 110px;
+            object-fit: contain;
+        }
+
+        /* Main Container */
+        .pub-main-container {
+            max-width: 1400px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 16px 20px 32px;
+            flex: 1;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        /* Hero / Race Info Card */
+        .pub-hero-card {
+            background-color: var(--pub-hero-bg);
+            border: 1px solid var(--pub-hero-border);
+            border-radius: 12px;
+            padding: 16px 20px;
+            box-shadow: var(--pub-card-shadow);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .pub-race-header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .pub-race-title {
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: var(--text);
+            margin: 0;
+            letter-spacing: -0.02em;
+            line-height: 1.25;
+        }
+
+        .pub-meta-row {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        /* Badges */
+        .pub-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 0.80rem;
+            font-weight: 500;
+            line-height: 1.2;
+            background-color: var(--pub-tag-bg);
+            color: var(--pub-tag-text);
+            border: 1px solid var(--pub-tag-border);
+            white-space: nowrap;
+        }
+
+        .pub-tag svg {
+            width: 13px;
+            height: 13px;
+            color: var(--text-muted);
+            flex-shrink: 0;
+        }
+
+        /* Yapı Tipi Badge - High Contrast, Theme Adaptive */
+        .pub-tag-structure {
+            background-color: var(--pub-structure-bg);
+            color: var(--pub-structure-text);
+            border: 1px solid var(--pub-structure-border);
+            font-weight: 600;
+        }
+
+        .pub-tag-structure .pub-tag-label {
+            font-weight: 500;
+            opacity: 0.85;
+        }
+
+        .pub-tag-structure strong {
+            font-weight: 700;
+        }
+
+        /* Offline State */
+        .pub-offline-box {
+            text-align: center;
+            padding: 60px 24px;
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: 12px;
+            margin: 20px 0;
+        }
+
+        .pub-offline-icon {
+            width: 56px;
+            height: 56px;
+            color: var(--text-muted);
+            margin-bottom: 14px;
+        }
+
+        /* Results Component Adaptation */
+        .pub-results-wrapper {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex: 1;
+        }
+
+        .results-page-container {
+            height: auto !important;
+            min-height: 480px;
+            padding: 0 !important;
+            overflow: visible !important;
+        }
+
+        .results-toolbar {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+        }
+
+        .results-view-select {
+            background-color: var(--bg-surface-2);
+            border: 1px solid var(--border);
+            color: var(--text);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 0.84rem;
+            font-weight: 600;
+        }
+
+        .results-view-select:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        .category-tabs-bar {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            padding: 4px 8px;
+            margin-bottom: 8px;
+            box-shadow: none;
+        }
+
+        .category-tab {
+            background-color: var(--bg-surface-2);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            border-radius: 7px;
+            padding: 6px 12px;
+            font-size: 0.82rem;
+            font-weight: 600;
+        }
+
+        .category-tab:hover {
+            background-color: var(--bg-elevated);
+            color: var(--text);
+            border-color: var(--border);
+        }
+
+        .category-tab.active {
+            background-color: var(--accent);
+            border-color: var(--accent-dark);
+            color: #ffffff;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3);
+        }
+
+        .subcategory-tabs-bar {
+            background-color: var(--bg-surface-2);
+            border: 1px solid var(--border-subtle);
+            border-radius: 8px;
+            padding: 3px 6px;
+            margin-bottom: 8px;
+        }
+
+        .subcategory-tabs-bar .category-tab {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            border-radius: 6px;
+            padding: 4px 10px;
+            font-size: 0.76rem;
+            font-weight: 600;
+        }
+
+        .subcategory-tabs-bar .category-tab.active {
+            background-color: var(--accent);
+            border-color: var(--accent-dark);
+            color: #ffffff;
+        }
+
+        /* Results Table Scroll Container */
+        .results-table-scroll-container {
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            background-color: var(--bg-surface);
+            overflow-x: auto;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            max-height: calc(100vh - 270px);
+            min-height: 380px;
+            box-shadow: var(--pub-card-shadow);
+        }
+
+        table.data-table, table.tablo {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            margin: 0;
+        }
+
+        table.data-table th, table.tablo th {
+            background-color: var(--bg-elevated);
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border);
+            padding: 10px 12px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            position: sticky;
+            top: 0;
+            z-index: 5;
+        }
+
+        table.data-table td, table.tablo td {
+            padding: 8px 12px;
+            border-top: 1px solid var(--border-subtle);
+            color: var(--text);
+            font-size: 0.86rem;
+            line-height: 1.4;
+            white-space: nowrap;
+        }
+
+        table.data-table tbody tr:nth-child(even) {
+            background-color: var(--pub-table-zebra);
+        }
+
+        table.data-table tbody tr:hover {
+            background-color: var(--pub-table-hover);
+        }
+
+        strong.sira {
+            color: var(--text);
+            font-weight: 800;
+            font-size: 0.90rem;
+        }
+
+        .results-summary-footer {
+            background-color: var(--bg-surface-2);
+            border-top: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            padding: 8px 14px;
+            font-size: 0.82rem;
+            position: sticky;
+            bottom: 0;
+            z-index: 4;
+        }
+
+        .results-summary-footer strong {
+            color: var(--text);
+        }
+
+        /* Non-finisher statuses */
+        tr.row-dnf, tr.row-dns, tr.row-dq, tr.row-otl {
+            color: var(--text-faint) !important;
+            opacity: 0.75;
+        }
+
+        /* Mobile / Tablet Responsive Adjustments */
+        @media (max-width: 768px) {
+            .pub-navbar {
+                padding: 8px 12px;
+            }
+            .pub-main-container {
+                padding: 10px 12px 24px;
+                gap: 8px;
+            }
+            .pub-hero-card {
+                padding: 12px 14px;
+            }
+            .pub-race-title {
+                font-size: 1.15rem;
+            }
+            .results-toolbar {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+            }
+            .toolbar-left-group {
+                flex-wrap: wrap;
+                width: 100%;
+            }
+            .results-view-select {
+                flex: 1;
+                min-width: 120px;
+            }
+            .results-table-scroll-container {
+                max-height: calc(100vh - 320px);
+            }
+            .pub-theme-btn {
+                padding: 6px 9px;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .pub-navbar-inner {
+                flex-direction: column;
+                align-items: stretch;
+                gap: 8px;
+            }
+            .pub-nav-left, .pub-nav-right {
+                justify-content: space-between;
+                width: 100%;
+            }
+            .pub-meta-row {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 6px;
+                width: 100%;
+            }
+            .pub-tag {
+                width: 100%;
+                box-sizing: border-box;
+            }
+        }
     </style>
 </head>
 <body>
-    <header class="public-header">
-        <div class="public-title-group">
-            <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_left) { %>
-                <img src="<%= activeConfig.logo_left %>" alt="Logo Sol" class="public-logo" />
-            <% } %>
-            <div>
-                <h1 class="public-race-title"><%= (typeof activeConfig !== 'undefined' && activeConfig) ? activeConfig.name : 'Canlı Yarış Sonuçları' %></h1>
-                <div class="public-race-sub">
-                    <% if (typeof isPublished !== 'undefined' && isPublished) { %>
-                        <span class="public-status-badge"><span class="public-status-dot"></span> CANLI YAYIN</span>
-                    <% } else { %>
-                        <span style="color: #dc2626; font-size: 12px; font-weight: 600;">Yayın Kapalı</span>
-                    <% } %>
-                    <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.race_date) { %> • <%= activeConfig.race_date %><% } %>
-                </div>
+    <!-- Top Navigation Bar -->
+    <header class="pub-navbar">
+        <div class="pub-navbar-inner">
+            <div class="pub-nav-left">
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_left) { %>
+                    <img src="<%= activeConfig.logo_left %>" alt="Logo Sol" class="pub-logo-img" />
+                <% } %>
+                <a href="/public-results" class="pub-app-brand" title="Yarış Takip Canlı Yayın">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                    <span>Yarış Takip</span>
+                </a>
+                <% if (typeof isPublished !== 'undefined' && isPublished) { %>
+                    <span class="pub-live-pill active" id="public-live-indicator" title="Yayın Canlı Olarak Aktif">
+                        <span class="pub-live-dot"></span> CANLI YAYIN
+                    </span>
+                <% } else { %>
+                    <span class="pub-live-pill offline" id="public-live-indicator" title="Yayın Şu Anda Kapalı">
+                        <span class="pub-live-dot"></span> Yayın Kapalı
+                    </span>
+                <% } %>
             </div>
-        </div>
-        <div>
-            <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_right) { %>
-                <img src="<%= activeConfig.logo_right %>" alt="Logo Sağ" class="public-logo" />
-            <% } %>
+
+            <div class="pub-nav-right">
+                <!-- Theme Switcher Control -->
+                <div class="pub-theme-toggle" role="group" aria-label="Tema Seçimi">
+                    <button type="button" id="theme-btn-light" class="pub-theme-btn" data-theme-val="light" title="Açık Tema" aria-pressed="false">
+                        <span class="theme-icon">☀</span>
+                        <span>Açık</span>
+                    </button>
+                    <button type="button" id="theme-btn-dark" class="pub-theme-btn" data-theme-val="dark" title="Koyu Tema" aria-pressed="true">
+                        <span class="theme-icon">🌙</span>
+                        <span>Koyu</span>
+                    </button>
+                </div>
+
+                <% if (typeof isPublished !== 'undefined' && isPublished) { %>
+                    <!-- Minimal Export Actions -->
+                    <a class="pub-btn-export" id="link-export-xlsx" href="#" title="Excel Olarak İndir">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                            <polyline points="14 2 14 8 20 8"></polyline>
+                            <line x1="8" y1="13" x2="16" y2="13"></line>
+                            <line x1="8" y1="17" x2="16" y2="17"></line>
+                            <polyline points="10 9 9 9 8 9"></polyline>
+                        </svg>
+                        <span>Excel</span>
+                    </a>
+                    <a class="pub-btn-export" id="link-export-pdf" href="#" title="PDF Olarak İndir">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                            <polyline points="16 13" x2="8" y2="13"></polyline>
+                            <line x1="16" y1="17" x2="8" y2="17"></line>
+                            <path d="M10 9H8"></path>
+                        </svg>
+                        <span>PDF</span>
+                    </a>
+                <% } %>
+
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.logo_right) { %>
+                    <img src="<%= activeConfig.logo_right %>" alt="Logo Sağ" class="pub-logo-img" />
+                <% } %>
+            </div>
         </div>
     </header>
 
-    <div class="public-body">
+    <!-- Main Container -->
+    <main class="pub-main-container">
+        <!-- Race Hero Card -->
+        <section class="pub-hero-card">
+            <div class="pub-race-header-row">
+                <h1 class="pub-race-title" id="public-race-name">
+                    <%= (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.name) ? activeConfig.name : 'Canlı Yarış Sonuçları' %>
+                </h1>
+            </div>
+            
+            <div class="pub-meta-row">
+                <!-- Yapı Tipi Badge (Adaptive Theme Colors & Functional Indicator) -->
+                <% 
+                    let structureText = 'Turlu';
+                    if (typeof activeConfig !== 'undefined' && activeConfig) {
+                        if (activeConfig.is_time_trial) {
+                            structureText = 'Zamana Karşı';
+                        } else if (activeConfig.is_lap_race === false) {
+                            structureText = 'Tek Geçişli';
+                        }
+                    }
+                %>
+                <span class="pub-tag pub-tag-structure" id="public-race-structure" title="Yarış Yapı Tipi">
+                    <span class="pub-tag-label">Yapı Tipi:</span>
+                    <strong id="public-race-structure-val"><%= structureText %></strong>
+                </span>
+
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.race_type) { %>
+                    <span class="pub-tag" title="Yarış Türü">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="5.5" cy="17.5" r="3.5"></circle>
+                            <circle cx="18.5" cy="17.5" r="3.5"></circle>
+                            <path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5L9 9l3-3 4 3 2 8.5"></path>
+                        </svg>
+                        <span><%= activeConfig.race_type %></span>
+                    </span>
+                <% } %>
+
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.race_date) { %>
+                    <span class="pub-tag" title="Yarış Tarihi">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                        </svg>
+                        <span id="public-race-date-val"><%= activeConfig.race_date %></span>
+                    </span>
+                <% } %>
+
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.city) { %>
+                    <span class="pub-tag" title="Konum / Şehir">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                            <circle cx="12" cy="10" r="3"></circle>
+                        </svg>
+                        <span><%= activeConfig.city %></span>
+                    </span>
+                <% } %>
+
+                <% if (typeof activeConfig !== 'undefined' && activeConfig && activeConfig.organizer) { %>
+                    <span class="pub-tag" title="Organizatör">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="9" cy="7" r="4"></circle>
+                        </svg>
+                        <span><%= activeConfig.organizer %></span>
+                    </span>
+                <% } %>
+            </div>
+        </section>
+
+        <!-- Live Content or Offline Box -->
         <% if (typeof isPublished === 'undefined' || !isPublished) { %>
-            <div class="public-offline-card">
-                <svg class="public-offline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+            <div class="pub-offline-box">
+                <svg class="pub-offline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
                 </svg>
-                <h2 style="font-size:1.2rem; font-weight:600; margin:0 0 8px 0;">Yayın Aktif Değil</h2>
-                <p style="color:var(--text-muted); margin:0;">Yarış sonuçları yayını şu anda kapalıdır. Yayın başlatıldığında canlı sonuçlar bu sayfada görüntülenecektir.</p>
+                <h2 style="font-size:1.25rem; font-weight:700; margin:0 0 8px 0; color:var(--text);">Yayın Aktif Değil</h2>
+                <p style="color:var(--text-muted); margin:0; font-size:0.95rem;">Yarış sonuçları yayını şu anda kapalıdır. Yayın başlatıldığında canlı sonuçlar bu sayfada otomatik olarak güncellenecektir.</p>
             </div>
         <% } else { %>
-            <div class="results-page-container" style="padding:0;">
-                <div class="results-toolbar">
-                    <div class="toolbar-left-group">
-                        <select id="view-select" class="results-view-select" title="Görünüm Modu">
-                            <option value="category">Kategoriye Göre</option>
-                            <option value="overall">Genel</option>
-                            <option value="team">Takıma Göre</option>
-                            <option value="fastest">En Hızlı Turlar</option>
-                        </select>
-                        <select id="results-filter-category" class="results-view-select" title="Kategori" style="min-width: 140px;">
-                            <option value="">Tüm Kategoriler</option>
-                        </select>
-                        <select id="results-filter-team" class="results-view-select" title="Takım" style="min-width: 140px;">
-                            <option value="">Tüm Takımlar</option>
-                        </select>
+            <div class="pub-results-wrapper">
+                <div class="results-page-container">
+                    <div class="results-toolbar">
+                        <div class="toolbar-left-group">
+                            <select id="view-select" class="results-view-select" title="Görünüm Modu">
+                                <option value="category">Kategoriye Göre</option>
+                                <option value="overall">Genel</option>
+                                <option value="team">Takıma Göre</option>
+                                <option value="fastest">En Hızlı Turlar</option>
+                            </select>
+                            <select id="results-filter-category" class="results-view-select" title="Kategori Filtresi" style="min-width: 140px;">
+                                <option value="">Tüm Kategoriler</option>
+                            </select>
+                            <select id="results-filter-team" class="results-view-select" title="Takım Filtresi" style="min-width: 140px;">
+                                <option value="">Tüm Takımlar</option>
+                            </select>
+                        </div>
                     </div>
 
-                    <div class="results-export-actions">
-                        <button type="button" class="btn btn-sm btn-export" id="btn-podium" title="Podyum">
-                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M8 21h8m-4-4v4M6 4h12v4a6 6 0 0 1-12 0V4z"/>
-                                <path d="M6 6H3a2 2 0 0 0 0 4h3m12-4h3a2 2 0 0 1 0 4h-3"/>
-                            </svg>
-                            <span>Podyum</span>
-                        </button>
-                        <a class="btn btn-sm btn-export" id="link-export-xlsx" href="#" title="Excel Dışa Aktar">
-                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                            <span>Excel</span>
-                        </a>
-                        <a class="btn btn-sm btn-export" id="link-export-pdf" href="#" title="PDF Dışa Aktar">
-                            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="16 13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><path d="M10 9H8"/></svg>
-                            <span>PDF</span>
-                        </a>
+                    <!-- Category Tabs (Row 1) -->
+                    <div id="resultsCategoryTabsBar" class="category-tabs-bar sticky-tabs-bar" style="display: none;">
+                        <div id="resultsCategoryTabsWrapper" class="category-tabs-wrapper"></div>
                     </div>
-                </div>
 
-                <div id="resultsCategoryTabsBar" class="category-tabs-bar sticky-tabs-bar" style="display: none;">
-                    <div id="resultsCategoryTabsWrapper" class="category-tabs-wrapper"></div>
-                </div>
+                    <!-- Subcategory Tabs (Row 2 when subcategories enabled) -->
+                    <div id="resultsSubcategoryTabsBar" class="category-tabs-bar subcategory-tabs-bar" style="display: none;">
+                        <div id="resultsSubcategoryTabsWrapper" class="category-tabs-wrapper"></div>
+                    </div>
 
-                <!-- Horizontal Subcategory Tabs Bar (Row 2 when subcategories enabled) -->
-                <div id="resultsSubcategoryTabsBar" class="category-tabs-bar subcategory-tabs-bar" style="display: none; padding-top: 4px; padding-bottom: 6px; border-top: 1px dashed var(--border, #e2e8f0); background: var(--bg-surface-2, rgba(241, 245, 249, 0.6));">
-                    <div id="resultsSubcategoryTabsWrapper" class="category-tabs-wrapper"></div>
-                </div>
-
-                <div id="results-table-scroll-container" class="results-table-scroll-container">
-                    <div id="results-container"></div>
+                    <!-- Horizontally scrollable results container -->
+                    <div id="results-table-scroll-container" class="results-table-scroll-container">
+                        <div id="results-container"></div>
+                    </div>
                 </div>
             </div>
+
             <script>
                 window.IS_PUBLIC_VIEW = true;
             </script>
             <script src="/static/js/sonuclar.js"></script>
         <% } %>
-    </div>
+    </main>
+
+    <!-- Theme Switcher Interaction Script -->
+    <script>
+        (function() {
+            function updateThemeButtons(theme) {
+                var lightBtn = document.getElementById('theme-btn-light');
+                var darkBtn = document.getElementById('theme-btn-dark');
+                if (!lightBtn || !darkBtn) return;
+                
+                if (theme === 'light') {
+                    lightBtn.classList.add('active');
+                    lightBtn.setAttribute('aria-pressed', 'true');
+                    darkBtn.classList.remove('active');
+                    darkBtn.setAttribute('aria-pressed', 'false');
+                } else {
+                    darkBtn.classList.add('active');
+                    darkBtn.setAttribute('aria-pressed', 'true');
+                    lightBtn.classList.remove('active');
+                    lightBtn.setAttribute('aria-pressed', 'false');
+                }
+            }
+
+            function setTheme(theme) {
+                if (theme !== 'light' && theme !== 'dark') theme = 'dark';
+                document.documentElement.setAttribute('data-theme', theme);
+                try {
+                    localStorage.setItem('public_results_theme', theme);
+                } catch (e) {}
+                updateThemeButtons(theme);
+            }
+
+            document.addEventListener('DOMContentLoaded', function() {
+                var currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+                updateThemeButtons(currentTheme);
+
+                var lightBtn = document.getElementById('theme-btn-light');
+                var darkBtn = document.getElementById('theme-btn-dark');
+
+                if (lightBtn) {
+                    lightBtn.addEventListener('click', function(e) {
+                        e.preventDefault();
+                        setTheme('light');
+                    });
+                }
+                if (darkBtn) {
+                    darkBtn.addEventListener('click', function(e) {
+                        e.preventDefault();
+                        setTheme('dark');
+                    });
+                }
+            });
+        })();
+    </script>
 </body>
 </html>

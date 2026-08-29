@@ -1641,7 +1641,13 @@ async function checkPublishStatus() {
     try {
         const status = await api('/api/publish/status');
         if (status && status.publicationState) {
-            currentPublishState = status.publicationState;
+            currentPublishState = Object.assign({}, status.publicationState, {
+                lanIp: status.lanIp,
+                localUrl: status.localUrl,
+                lanUrl: status.lanUrl,
+                serverRunning: status.serverRunning,
+                listeningPort: status.listeningPort
+            });
             await updatePublishUI(currentPublishState);
         } else if (status && typeof status.isPublished === 'boolean') {
             await updatePublishUI(status.isPublished);
@@ -1657,6 +1663,28 @@ const btnClosePubSettings = document.getElementById('btnClosePublishSettingsModa
 const btnCancelPubSettings = document.getElementById('btnCancelPublishSettings');
 const btnSavePubSettings = document.getElementById('btnSavePublishSettings');
 const btnPublishNow = document.getElementById('btnPublishNow');
+
+function updateModalUrlPreview() {
+    const portVal = parseInt(document.getElementById('pub_port')?.value, 10) || currentPublishState.port || 5000;
+    const lanIp = currentPublishState.lanIp || '127.0.0.1';
+    const lanUrl = (lanIp && lanIp !== '127.0.0.1') ? `http://${lanIp}:${portVal}/public-results` : `http://localhost:${portVal}/public-results`;
+    const inpPreview = document.getElementById('pub_preview_lan_url');
+    if (inpPreview) {
+        inpPreview.value = lanUrl;
+    }
+    const badge = document.getElementById('pub_server_status_badge');
+    if (badge) {
+        if (currentPublishState.active) {
+            badge.textContent = `Aktif (Port ${currentPublishState.listeningPort || portVal})`;
+            badge.style.background = '#dcfce7';
+            badge.style.color = '#15803d';
+        } else {
+            badge.textContent = 'Hazır';
+            badge.style.background = '#e5e7eb';
+            badge.style.color = '#374151';
+        }
+    }
+}
 
 function openPublishSettingsModal() {
     if (!pubModalOverlay) return;
@@ -1688,7 +1716,7 @@ function openPublishSettingsModal() {
     }
 
     const inpPort = document.getElementById('pub_port');
-    if (inpPort) inpPort.value = currentPublishState.port || 4880;
+    if (inpPort) inpPort.value = currentPublishState.port || 5000;
 
     const inpUrl = document.getElementById('pub_remote_url');
     if (inpUrl) inpUrl.value = currentPublishState.remoteUrl || '';
@@ -1697,6 +1725,7 @@ function openPublishSettingsModal() {
     if (inpKey) inpKey.value = currentPublishState.apiKey || '';
 
     syncModalFormVisibility();
+    updateModalUrlPreview();
     pubModalOverlay.style.display = 'flex';
     pubModalOverlay.classList.add('active');
 }
@@ -1729,6 +1758,22 @@ document.querySelectorAll('input[name="pub_dest"]').forEach(radio => {
     radio.addEventListener('change', syncModalFormVisibility);
 });
 
+document.getElementById('pub_port')?.addEventListener('input', updateModalUrlPreview);
+
+document.getElementById('btnCopyPubLanUrl')?.addEventListener('click', async () => {
+    const inp = document.getElementById('pub_preview_lan_url');
+    if (inp && inp.value) {
+        try {
+            await navigator.clipboard.writeText(inp.value);
+            await dialogs.alert(`Yayın adresi panoya kopyalandı:\n${inp.value}`);
+        } catch (e) {
+            inp.select();
+            document.execCommand('copy');
+            await dialogs.alert(`Yayın adresi kopyalandı:\n${inp.value}`);
+        }
+    }
+});
+
 btnOpenPubSettings?.addEventListener('click', openPublishSettingsModal);
 btnClosePubSettings?.addEventListener('click', closePublishSettingsModal);
 btnCancelPubSettings?.addEventListener('click', closePublishSettingsModal);
@@ -1757,8 +1802,8 @@ btnSavePubSettings?.addEventListener('click', async () => {
     }
 
     if (destination === 'localhost') {
-        if (isNaN(portVal) || portVal < 1024 || portVal > 65535) {
-            if (errPort) errPort.textContent = 'Port 1024 ile 65535 arasında geçerli bir sayı olmalıdır.';
+        if (isNaN(portVal) || portVal < 1 || portVal > 65535) {
+            if (errPort) errPort.textContent = 'Geçersiz port numarası. 1 ile 65535 arasında bir port girin.';
             isValid = false;
         }
     } else if (destination === 'remote') {
@@ -1795,12 +1840,21 @@ btnSavePubSettings?.addEventListener('click', async () => {
         });
 
         if (res && res.error) {
+            if (errPort && res.error.includes('port')) {
+                errPort.textContent = res.error;
+            }
             await dialogs.alert(res.error);
             return;
         }
 
         if (res && res.publicationState) {
-            currentPublishState = res.publicationState;
+            currentPublishState = Object.assign({}, res.publicationState, {
+                lanIp: res.lanIp,
+                localUrl: res.localUrl,
+                lanUrl: res.lanUrl,
+                serverRunning: res.serverRunning,
+                listeningPort: res.listeningPort
+            });
             await updatePublishUI(currentPublishState);
         }
 
@@ -1848,32 +1902,30 @@ document.getElementById('btnPublish')?.addEventListener('click', async () => {
         }
         if (res && typeof res.isPublished === 'boolean') {
             if (res.isPublished) {
-                try {
-                    const check = await fetch('/public-results');
-                    if (!check.ok) {
-                        throw new Error(`HTTP ${check.status}`);
-                    }
-                    if (res.publicationState) {
-                        currentPublishState = res.publicationState;
-                    } else {
-                        currentPublishState.active = true;
-                    }
-                    await updatePublishUI(currentPublishState);
-
-                    const port = currentPublishState.port || 4880;
-                    const localUrl = `http://localhost:${port}/public-results`;
-                    const currentUrl = `${window.location.origin}/public-results`;
-                    const displayUrl = currentUrl.includes('localhost') ? localUrl : `${localUrl} (${currentUrl})`;
-                    await dialogs.alert(`Yayın başlatıldı!\n\nCanlı sonuçlar yayındadır:\n${displayUrl}`);
-                } catch (healthErr) {
-                    await api('/api/publish/toggle', { method: 'POST', body: JSON.stringify({ active: false }) });
-                    currentPublishState.active = false;
-                    await updatePublishUI(currentPublishState);
-                    await dialogs.alert('Seçilen port kullanımda veya yayın başlatılamadı.');
+                if (res.publicationState) {
+                    currentPublishState = Object.assign({}, res.publicationState, {
+                        lanIp: res.lanIp,
+                        localUrl: res.localUrl,
+                        lanUrl: res.lanUrl,
+                        serverRunning: true,
+                        listeningPort: res.listeningPort || res.port
+                    });
+                } else {
+                    currentPublishState.active = true;
                 }
+                await updatePublishUI(currentPublishState);
+
+                const port = currentPublishState.port || 5000;
+                const lanUrl = res.lanUrl || (res.lanIp ? `http://${res.lanIp}:${port}/public-results` : `http://localhost:${port}/public-results`);
+                const localUrl = `http://localhost:${port}/public-results`;
+
+                await dialogs.alert(`Yayın başlatıldı!\n\n📱 Canlı Sonuçlar Yayında (Ağ/LAN):\n${lanUrl}\n\nYerel Bilgisayar: ${localUrl}`);
             } else {
                 if (res.publicationState) {
-                    currentPublishState = res.publicationState;
+                    currentPublishState = Object.assign({}, res.publicationState, {
+                        serverRunning: false,
+                        listeningPort: null
+                    });
                 } else {
                     currentPublishState.active = false;
                 }

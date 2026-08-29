@@ -1,7 +1,12 @@
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import * as XLSX from 'xlsx';
 import { TimeService } from './timeService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 export function displayValue(val) {
     if (val === null || val === undefined) return '-';
@@ -17,15 +22,85 @@ export function setAttachmentHeader(res, filename) {
     res.setHeader('Content-Disposition', `attachment; filename="${safeAscii}"; filename*=UTF-8''${encoded}`);
 }
 
-const regularFontPath = '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf';
-const boldFontPath = '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf';
+function findFontFile(candidateNames) {
+    const searchDirs = [
+        path.join(__dirname, 'fonts'),
+        path.join(process.cwd(), 'fonts'),
+        process.resourcesPath ? path.join(process.resourcesPath, 'fonts') : null,
+        process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', 'fonts') : null,
+        '/usr/share/fonts/truetype/dejavu',
+        '/usr/share/fonts/truetype/liberation',
+        '/usr/share/fonts/truetype/freefont',
+        '/Library/Fonts',
+        '/System/Library/Fonts',
+        'C:\\Windows\\Fonts'
+    ].filter(Boolean);
 
-function setupFonts(doc) {
-    if (fs.existsSync(regularFontPath) && fs.existsSync(boldFontPath)) {
-        doc.registerFont('AppFont', regularFontPath);
-        doc.registerFont('AppFontBold', boldFontPath);
-        return { regular: 'AppFont', bold: 'AppFontBold' };
+    for (const name of candidateNames) {
+        for (const dir of searchDirs) {
+            try {
+                const fullPath = path.join(dir, name);
+                if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+                    return fullPath;
+                }
+            } catch (e) {
+                // Ignore inaccessible paths
+            }
+        }
     }
+    return null;
+}
+
+let cachedFonts = null;
+
+export function getFontPaths() {
+    if (cachedFonts && fs.existsSync(cachedFonts.regular) && fs.existsSync(cachedFonts.bold)) {
+        return cachedFonts;
+    }
+
+    const regularCandidates = [
+        'DejaVuSans.ttf',
+        'LiberationSans-Regular.ttf',
+        'FreeSans.ttf',
+        'arial.ttf',
+        'Arial.ttf'
+    ];
+
+    const boldCandidates = [
+        'DejaVuSans-Bold.ttf',
+        'LiberationSans-Bold.ttf',
+        'FreeSansBold.ttf',
+        'arialbd.ttf',
+        'Arial Bold.ttf',
+        'Arial-Bold.ttf'
+    ];
+
+    const regularPath = findFontFile(regularCandidates);
+    const boldPath = findFontFile(boldCandidates);
+
+    if (regularPath && boldPath) {
+        cachedFonts = { regular: regularPath, bold: boldPath };
+    } else if (regularPath) {
+        cachedFonts = { regular: regularPath, bold: regularPath };
+    } else {
+        cachedFonts = null;
+    }
+
+    return cachedFonts;
+}
+
+export function setupFonts(doc) {
+    const fonts = getFontPaths();
+    if (fonts && fonts.regular && fonts.bold) {
+        try {
+            doc.registerFont('AppFont', fonts.regular);
+            doc.registerFont('AppFontBold', fonts.bold);
+            return { regular: 'AppFont', bold: 'AppFontBold' };
+        } catch (e) {
+            console.error('Failed to register TrueType fonts in PDFDocument:', e);
+        }
+    }
+    console.warn('WARNING: TrueType font not found. Falling back to standard Helvetica (Turkish characters may not render properly).');
     return { regular: 'Helvetica', bold: 'Helvetica-Bold' };
 }
 
@@ -156,13 +231,14 @@ export function fitTextToWidth(doc, text, maxWidth, fontName, fontSize) {
     }
 
     const targetWidth = maxWidth - ellipsisWidth;
+    const chars = Array.from(shortened);
     let low = 1;
-    let high = shortened.length;
+    let high = chars.length;
     let bestFit = '';
 
     while (low <= high) {
         const mid = Math.floor((low + high) / 2);
-        const substr = shortened.slice(0, mid);
+        const substr = chars.slice(0, mid).join('');
         if (doc.widthOfString(substr) <= targetWidth) {
             bestFit = substr;
             low = mid + 1;
@@ -171,7 +247,7 @@ export function fitTextToWidth(doc, text, maxWidth, fontName, fontSize) {
         }
     }
 
-    return (bestFit || shortened.slice(0, 1)) + ellipsis;
+    return (bestFit || chars.slice(0, 1).join('')) + ellipsis;
 }
 
 /**
@@ -1598,3 +1674,70 @@ export function generatePodiumPDF(res, { raceName, subtitle, config, categoriesD
     addFooters(doc, fonts, timeZone, printTime, true);
     doc.end();
 }
+
+/**
+ * Internal PDF Unicode Self-Test generator (Requirement #17)
+ */
+export function generateUnicodeTestPDF(res) {
+    const doc = new PDFDocument({
+        size: 'A4',
+        margin: 36,
+        bufferPages: true
+    });
+
+    const fonts = setupFonts(doc);
+
+    if (res && typeof res.setHeader === 'function') {
+        res.setHeader('Content-Type', 'application/pdf');
+        setAttachmentHeader(res, 'unicode_test.pdf');
+        doc.pipe(res);
+    }
+
+    const availableWidth = doc.page.width - 72;
+    let currentY = 40;
+
+    doc.font(fonts.bold).fontSize(16).fillColor('#0f172a')
+       .text('Türkçe Karakter Testi', 36, currentY, { align: 'center', width: availableWidth });
+    currentY += 28;
+
+    doc.font(fonts.regular).fontSize(11).fillColor('#475569')
+       .text('Unicode & TrueType Font Embedding Verification', 36, currentY, { align: 'center', width: availableWidth });
+    currentY += 24;
+
+    doc.moveTo(36, currentY).lineTo(36 + availableWidth, currentY).strokeColor('#cbd5e1').lineWidth(1).stroke();
+    currentY += 16;
+
+    const testItems = [
+        { label: 'Tüm Büyük/Küçük Türkçe Harfler:', value: 'ÇĞİÖŞÜ çğıöşü' },
+        { label: 'Örnek Yarış Başlığı (Büyük Harf):', value: 'DAĞ BİSİKLETİ TÜRKİYE ŞAMPİYONASI' },
+        { label: 'Deneme Yarışı Test Metni:', value: 'DENEME YARIŞI' },
+        { label: 'Kategori:', value: 'Elit Erkek / Elit Kadın / Genç Erkekler' },
+        { label: 'Sporcu Ad Soyad:', value: 'Çağrı Çelik' },
+        { label: 'Kulüp / Takım:', value: 'Muğla Büyükşehir Belediyesi Spor Kulübü' },
+        { label: 'Resmi Görevli / Hakem:', value: 'Yarış Komiseri - Finiş Hakemi' },
+        { label: 'Özel Karakterler & Noktalama:', value: 'İı Şş Ğğ Çç Öö Üü — – " " \' \' ( ) / % №' }
+    ];
+
+    testItems.forEach((item, idx) => {
+        const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+        doc.rect(36, currentY, availableWidth, 24).fillAndStroke(rowBg, '#e2e8f0');
+
+        doc.font(fonts.bold).fontSize(9.5).fillColor('#1e293b')
+           .text(item.label, 44, currentY + 6, { width: 200, align: 'left', lineBreak: false });
+
+        doc.font(fonts.regular).fontSize(10).fillColor('#0f172a')
+           .text(item.value, 250, currentY + 6, { width: availableWidth - 220, align: 'left', lineBreak: false });
+
+        currentY += 24;
+    });
+
+    currentY += 20;
+    const fontInfo = getFontPaths();
+    doc.font(fonts.regular).fontSize(8.5).fillColor('#64748b')
+       .text(`Kullanılan Fontlar: Regular: ${fontInfo?.regular || 'Helvetica'} | Bold: ${fontInfo?.bold || 'Helvetica-Bold'}`, 36, currentY, { width: availableWidth, align: 'center' });
+
+    addFooters(doc, fonts, null, null, true);
+    doc.end();
+    return doc;
+}
+

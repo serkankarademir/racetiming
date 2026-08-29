@@ -1,5 +1,5 @@
 {
-  "name": "Yarış Yönetim Sistemi",
+  "name": "Yarış Takip",
   "description": "Profesyonel bisiklet ve spor yarışları için canlı kronometre, sporcu kayıt, kategori ve sonuç yönetim sistemi.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

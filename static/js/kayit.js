@@ -367,6 +367,128 @@ function setupTable() {
             if (athlete) startEdit(athlete);
         }
     });
+
+    tableContainer.addEventListener('contextmenu', (e) => {
+        const tr = e.target.closest('tbody tr');
+        if (!tr) return;
+        const athId = tr.dataset.id;
+        if (!athId) return;
+        const athlete = allAthletes.find(a => String(a.id) === String(athId));
+        if (athlete) {
+            openContextMenu(e, athlete);
+        }
+    });
+}
+
+// --- Sağ Tık Context Menu Mantığı ---
+let contextTargetAthlete = null;
+
+function closeContextMenu() {
+    const menu = document.getElementById('athletesContextMenu');
+    if (menu) {
+        menu.style.display = 'none';
+        menu.style.visibility = 'hidden';
+    }
+    contextTargetAthlete = null;
+}
+
+function openContextMenu(e, athlete) {
+    e.preventDefault();
+    e.stopPropagation();
+    contextTargetAthlete = athlete;
+    const menu = document.getElementById('athletesContextMenu');
+    if (!menu) return;
+
+    menu.style.display = 'block';
+    menu.style.visibility = 'hidden';
+
+    const menuWidth = menu.offsetWidth || 180;
+    const menuHeight = menu.offsetHeight || 120;
+    const vpWidth = window.innerWidth;
+    const vpHeight = window.innerHeight;
+
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+
+    let posX = clientX;
+    if (clientX + menuWidth > vpWidth - 10) {
+        posX = Math.max(10, clientX - menuWidth);
+    }
+
+    let posY = clientY;
+    if (clientY + menuHeight > vpHeight - 10) {
+        posY = Math.max(10, clientY - menuHeight);
+    }
+
+    menu.style.left = `${posX}px`;
+    menu.style.top = `${posY}px`;
+    menu.style.visibility = 'visible';
+}
+
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('#athletesContextMenu')) {
+        closeContextMenu();
+    }
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        closeContextMenu();
+    }
+});
+
+window.addEventListener('resize', closeContextMenu);
+window.addEventListener('scroll', closeContextMenu, true);
+
+document.getElementById('ctxEditAthlete')?.addEventListener('click', () => {
+    if (!contextTargetAthlete) return;
+    const athlete = contextTargetAthlete;
+    closeContextMenu();
+    startEdit(athlete);
+});
+
+document.getElementById('ctxDeleteAthlete')?.addEventListener('click', () => {
+    if (!contextTargetAthlete) return;
+    const athlete = contextTargetAthlete;
+    closeContextMenu();
+    deleteAthlete(athlete.id);
+});
+
+document.getElementById('ctxDeleteAllAthletes')?.addEventListener('click', () => {
+    closeContextMenu();
+    deleteAllAthletes();
+});
+
+async function deleteAllAthletes() {
+    // 1. Onay Adımı
+    const firstConfirmed = await dialogs.confirm(
+        'Bu yarıştaki tüm sporcular silinecek. Devam etmek istiyor musunuz?',
+        'Tümünü Sil (1/2)',
+        'Devam Et',
+        'İptal',
+        true
+    );
+    if (!firstConfirmed) return;
+
+    // 2. Onay Adımı (Kritik İşlem Uyarısı)
+    const secondConfirmed = await dialogs.confirm(
+        'DİKKAT: Bu işlem yarıştaki TÜM sporcu kayıtlarını kalıcı olarak silecektir. Emin misiniz?',
+        'DİKKAT: Tüm Sporcular Silinecek (2/2)',
+        'Tümünü Sil',
+        'İptal',
+        true
+    );
+    if (!secondConfirmed) return;
+
+    try {
+        await api('/api/athletes/all', { method: 'DELETE' });
+        await fetchAllAthletes();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+    } catch (err) {
+        if (typeof dialogs !== 'undefined' && dialogs.alert) {
+            await dialogs.alert('Sporcular silinirken hata oluştu: ' + err.message, 'Hata');
+        }
+    }
 }
 
 async function fetchAllAthletes() {
@@ -682,10 +804,16 @@ function setupFilterEventListeners() {
 }
 
 async function deleteAthlete(id) {
-    if (!await dialogs.confirm('Bu sporcu silinsin mi?')) return;
-    await api(`/api/athletes/${id}`, { method: 'DELETE' });
-    await fetchAllAthletes();
-    if (window.ApplicationState) await window.ApplicationState.refresh();
+    if (!await dialogs.confirm('Sporcuyu silmek istediğinizden emin misiniz?', 'Sporcu Sil', 'Sil', 'İptal', true)) return;
+    try {
+        await api(`/api/athletes/${id}`, { method: 'DELETE' });
+        await fetchAllAthletes();
+        if (window.ApplicationState) await window.ApplicationState.refresh();
+    } catch (err) {
+        if (typeof dialogs !== 'undefined' && dialogs.alert) {
+            await dialogs.alert('Sporcu silinirken hata oluştu: ' + err.message, 'Hata');
+        }
+    }
 }
 
 function openAthleteModal(title = 'Yeni Sporcu Ekle') {

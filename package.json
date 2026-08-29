@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node server.js",
     "build": "echo 'No build step required'",
-    "lint": "node -c server.js",
+    "lint": "node -c server.js electron-main.js timeService.js umutService.js pdfExport.js",
     "start": "node server.js",
     "electron": "electron .",
     "dist": "electron-builder --win",
@@ -36,7 +36,9 @@
       "electron-main.js",
       "pdfExport.js",
       "timeService.js",
+      "umutService.js",
       "package.json",
+      "fonts/**/*",
       "views/**/*",
       "static/**/*",
       "projects/**/*",
