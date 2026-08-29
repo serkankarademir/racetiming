@@ -1,8 +1,0 @@
-{
-  "mode": "automatic",
-  "interval": 5,
-  "destination": "localhost",
-  "port": 5566,
-  "remoteUrl": "",
-  "apiKey": ""
-}

@@ -537,14 +537,15 @@ export function computeTableLayout(doc, fonts, rawColumns, rows) {
             let minBaseline = col.minWidth || 0;
             const k = String(col.key || '').toLowerCase();
             if (!minBaseline) {
-                if (['no', '_row', 'position', 'pos', 'sira'].includes(k)) minBaseline = 24;
+                if (['no', '_row', 'position', 'pos', 'sira', 'log_no'].includes(k)) minBaseline = 24;
                 else if (['bib', 'bib_number'].includes(k)) minBaseline = 32;
-                else if (['birth_year', 'd_yili', 'laps', 'laps_completed', 'tur'].includes(k)) minBaseline = 24;
+                else if (['birth_year', 'd_yili', 'laps', 'laps_completed', 'tur', 'lap_number'].includes(k)) minBaseline = 24;
                 else if (['chip_number', 'chip_id', 'chip_no'].includes(k)) minBaseline = 34;
-                else if (['start_time', 'saat'].includes(k)) minBaseline = 44;
-                else if (['time', 'elapsed_time', 'adjusted_time', 'zaman'].includes(k)) minBaseline = 48;
+                else if (['start_time', 'saat', 'passage_time', 'athlete_start_time'].includes(k)) minBaseline = 44;
+                else if (['time', 'elapsed_time', 'adjusted_time', 'zaman', 'raw_time', 'corrected_time', 'net_time', 'lap_time', 'total_time'].includes(k)) minBaseline = 48;
                 else if (['gap', 'fark'].includes(k)) minBaseline = 44;
                 else if (['avg_speed', 'ort_hiz'].includes(k)) minBaseline = 38;
+                else if (['status_label', 'durum', 'source', 'kaynak'].includes(k)) minBaseline = 36;
                 else if (['first_name', 'ad'].includes(k)) minBaseline = 45;
                 else if (['last_name', 'soyad'].includes(k)) minBaseline = 48;
                 else if (['license', 'license_number', 'lisans'].includes(k)) minBaseline = 48;
@@ -1457,13 +1458,14 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
         }
         let minW = 12;
         const k = String(col.key || '').toLowerCase();
-        if (['pos', 'position', 'sira', '_row', 'no'].includes(k)) minW = 8;
+        if (['pos', 'position', 'sira', '_row', 'no', 'log_no'].includes(k)) minW = 8;
         else if (['bib', 'bib_number', 'no'].includes(k)) minW = 10;
-        else if (['tur', 'laps', 'laps_completed', 'lap_count'].includes(k)) minW = 8;
+        else if (['tur', 'laps', 'laps_completed', 'lap_count', 'lap_number'].includes(k)) minW = 8;
         else if (['birth_year', 'd_yili'].includes(k)) minW = 8;
-        else if (['zaman', 'time', 'adjusted_time', 'elapsed_time', 'start_time'].includes(k)) minW = 14;
+        else if (['zaman', 'time', 'adjusted_time', 'elapsed_time', 'start_time', 'passage_time', 'athlete_start_time', 'raw_time', 'corrected_time', 'net_time', 'lap_time', 'total_time'].includes(k)) minW = 14;
         else if (['fark', 'gap'].includes(k)) minW = 14;
         else if (['ort_hiz', 'avg_speed', 'speed'].includes(k)) minW = 12;
+        else if (['status_label', 'durum', 'source', 'kaynak'].includes(k)) minW = 12;
         else if (['team', 'takim'].includes(k)) minW = 18;
         else if (['license', 'license_number', 'lisans'].includes(k)) minW = 15;
         else if (['first_name', 'ad', 'last_name', 'soyad'].includes(k)) minW = 14;

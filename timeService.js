@@ -61,7 +61,13 @@ export class TimeService {
             let str = dateInput.trim();
             if (!str) return this.now();
 
-            if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
+            if (/^\d{2}\.\d{2}\.\d{4}$/.test(str)) {
+                const [d, m, y] = str.split('.');
+                str = `${y}-${m}-${d}`;
+            } else if (/^\d{2}\.\d{2}\.\d{4}\s/.test(str)) {
+                const [d, m, y] = str.substring(0, 10).split('.');
+                str = `${y}-${m}-${d}${str.substring(10)}`;
+            } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) {
                 const [d, m, y] = str.split('/');
                 str = `${y}-${m}-${d}`;
             } else if (/^\d{2}\/\d{2}\/\d{4}\s/.test(str)) {
@@ -72,7 +78,10 @@ export class TimeService {
             const parts = str.split(/\s+/);
             if (parts.length >= 3) {
                 let dateStr = parts[0];
-                if (dateStr.includes('/')) {
+                if (dateStr.includes('.')) {
+                    const [d, m, y] = dateStr.split('.');
+                    if (y && m && d) dateStr = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                } else if (dateStr.includes('/')) {
                     const [d, m, y] = dateStr.split('/');
                     if (y && m && d) dateStr = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
                 }
@@ -356,55 +365,157 @@ export class TimeService {
     }
 
     /**
-     * Converts a custom start time string (e.g., "14:45:00" or "14:45") entered in local time zone
-     * into a timezone-aware Date object for today (or referenceDate) in the local system time zone.
+     * Parses a date string into components (year, month, day) and validates that it represents a real calendar date.
+     * Supports YYYY-MM-DD, DD.MM.YYYY, DD/MM/YYYY.
+     * Returns null if invalid (e.g. 31.02.2026).
      */
-    static getCustomStartTimestamp(customTimeString, referenceDate = null, tz = null) {
-        if (!customTimeString) return this.now();
+    static parseDateParts(dateStr) {
+        if (!dateStr || typeof dateStr !== 'string') return null;
+        const str = dateStr.trim();
+        let year, month, day;
 
-        const timeZone = this.getTimeZone(tz);
-        const ref = referenceDate ? this.parseDateInput(referenceDate) : this.now();
+        if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+            const parts = str.substring(0, 10).split('-');
+            year = parseInt(parts[0], 10);
+            month = parseInt(parts[1], 10);
+            day = parseInt(parts[2], 10);
+        } else if (/^\d{1,2}\.\d{1,2}\.\d{4}/.test(str)) {
+            const parts = str.substring(0, 10).split('.');
+            day = parseInt(parts[0], 10);
+            month = parseInt(parts[1], 10);
+            year = parseInt(parts[2], 10);
+        } else if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(str)) {
+            const parts = str.substring(0, 10).split('/');
+            day = parseInt(parts[0], 10);
+            month = parseInt(parts[1], 10);
+            year = parseInt(parts[2], 10);
+        } else {
+            return null;
+        }
 
-        const timeStr = String(customTimeString).trim();
-        const parts = timeStr.split(':');
-        const h = parseInt(parts[0], 10) || 0;
-        const m = parseInt(parts[1], 10) || 0;
+        if (isNaN(year) || isNaN(month) || isNaN(day)) return null;
+        if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+        const testDate = new Date(year, month - 1, day);
+        if (testDate.getFullYear() !== year || testDate.getMonth() !== month - 1 || testDate.getDate() !== day) {
+            return null;
+        }
+
+        const pad = (n, len = 2) => String(n).padStart(len, '0');
+        return {
+            year,
+            month,
+            day,
+            isoDate: `${year}-${pad(month)}-${pad(day)}`,
+            displayDate: `${pad(day)}.${pad(month)}.${year}`
+        };
+    }
+
+    /**
+     * Parses a time string (HH:MM:SS or HH:MM:SS.mmm or HH:MM) into components.
+     * Returns null if invalid (e.g. 25:00:00 or 12:65:00).
+     */
+    static parseTimeParts(timeStr) {
+        if (!timeStr || typeof timeStr !== 'string') return null;
+        const str = timeStr.trim();
+        const parts = str.split(':');
+        if (parts.length < 2 || parts.length > 3) return null;
+
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
         let s = 0;
         let ms = 0;
+
+        if (isNaN(h) || h < 0 || h > 23) return null;
+        if (isNaN(m) || m < 0 || m > 59) return null;
+
         if (parts[2]) {
             if (parts[2].includes('.')) {
                 const [sPart, msPart] = parts[2].split('.');
-                s = parseInt(sPart, 10) || 0;
-                ms = parseInt(msPart.padEnd(3, '0').substring(0, 3), 10) || 0;
+                s = parseInt(sPart, 10);
+                ms = parseInt(msPart.padEnd(3, '0').substring(0, 3), 10);
+                if (isNaN(ms) || ms < 0 || ms > 999) return null;
             } else {
-                s = parseInt(parts[2], 10) || 0;
+                s = parseInt(parts[2], 10);
+            }
+            if (isNaN(s) || s < 0 || s > 59) return null;
+        }
+
+        const pad = (n, len = 2) => String(n).padStart(len, '0');
+        return {
+            hour: h,
+            minute: m,
+            second: s,
+            ms: ms,
+            formattedTime: `${pad(h)}:${pad(m)}:${pad(s)}${ms > 0 ? '.' + pad(ms, 3) : ''}`
+        };
+    }
+
+    /**
+     * Converts a custom start time and date string (e.g., time: "14:45:00", date: "2026-08-30")
+     * entered in local time zone into a timezone-aware Date object.
+     */
+    static getCustomStartTimestamp(customTimeString, customDate = null, tz = null) {
+        if (!customTimeString && !customDate) return this.now();
+
+        const timeZone = this.getTimeZone(tz);
+        let year = null, month = null, day = null;
+
+        if (customDate) {
+            if (typeof customDate === 'string') {
+                const parsed = this.parseDateParts(customDate);
+                if (parsed) {
+                    year = parsed.year;
+                    month = parsed.month;
+                    day = parsed.day;
+                }
+            } else if (customDate instanceof Date && !isNaN(customDate.getTime())) {
+                const dateParts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: timeZone,
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour12: false
+                }).formatToParts(customDate);
+                const getPart = (type) => dateParts.find(p => p.type === type)?.value || '01';
+                year = parseInt(getPart('year'), 10);
+                month = parseInt(getPart('month'), 10);
+                day = parseInt(getPart('day'), 10);
             }
         }
 
-        const dateParts = new Intl.DateTimeFormat('en-CA', {
-            timeZone: timeZone,
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-            hour12: false
-        }).formatToParts(ref);
+        if (!year || !month || !day) {
+            const nowDt = this.now();
+            const dateParts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: timeZone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+                hour12: false
+            }).formatToParts(nowDt);
+            const getPart = (type) => dateParts.find(p => p.type === type)?.value || '01';
+            year = parseInt(getPart('year'), 10);
+            month = parseInt(getPart('month'), 10);
+            day = parseInt(getPart('day'), 10);
+        }
 
-        const getPart = (type) => dateParts.find(p => p.type === type)?.value || '01';
-        const year = getPart('year');
-        const month = getPart('month');
-        const day = getPart('day');
+        const timeStr = String(customTimeString || '00:00:00').trim();
+        const timeParsed = this.parseTimeParts(timeStr);
+        const h = timeParsed ? timeParsed.hour : 0;
+        const m = timeParsed ? timeParsed.minute : 0;
+        const s = timeParsed ? timeParsed.second : 0;
+        const ms = timeParsed ? timeParsed.ms : 0;
 
         const pad = (n, len = 2) => String(n).padStart(len, '0');
-        const targetLocalStr = `${year}-${month}-${day}T${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms, 3)}`;
+        const targetLocalStr = `${year}-${pad(month)}-${pad(day)}T${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms, 3)}`;
         
-        const approxUtc = new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10), h, m, s, ms));
+        const approxUtc = new Date(Date.UTC(year, month - 1, day, h, m, s, ms));
         const offsetStr = this.getTimeZoneOffsetString(approxUtc, timeZone);
         const isoWithOffset = `${targetLocalStr}${offsetStr}`;
 
         const startDt = new Date(isoWithOffset);
         if (isNaN(startDt.getTime())) {
-            const dt = new Date(ref);
-            dt.setHours(h, m, s, ms);
+            const dt = new Date(year, month - 1, day, h, m, s, ms);
             return dt;
         }
 
@@ -536,6 +647,9 @@ export class TimeService {
             fallbackCategory = 'Tum_Kategoriler';
         } else if (lowerType.startsWith('start') || lowerType.startsWith('sporcu')) {
             prefix = 'StartList';
+            fallbackCategory = 'Tum_Sporcular';
+        } else if (lowerType.startsWith('kayit') || lowerType.startsWith('log')) {
+            prefix = 'Kayit_Defteri';
             fallbackCategory = 'Tum_Sporcular';
         }
 

@@ -12,10 +12,6 @@
      * Calculates the true elapsed time since the chronometer was started.
      */
     function getCurrentChronometerElapsedMs() {
-        if (window._chronometerRunning && window._chronometerStartPerf !== null) {
-            return Math.max(0, Math.round(performance.now() - window._chronometerStartPerf));
-        }
-
         const sw = (window.ApplicationState && window.ApplicationState.state && window.ApplicationState.state.stopwatchState)
             || window.latestClockState || {};
 
@@ -23,7 +19,14 @@
             const startMs = new Date(sw.start_timestamp).getTime();
             const nowMs = Date.now();
             if (nowMs < startMs) return 0;
+            if (window._chronometerRunning && window._chronometerStartPerf !== null) {
+                return Math.max(0, Math.round(performance.now() - window._chronometerStartPerf));
+            }
             return Math.max(0, nowMs - startMs);
+        }
+
+        if (window._chronometerRunning && window._chronometerStartPerf !== null) {
+            return Math.max(0, Math.round(performance.now() - window._chronometerStartPerf));
         }
 
         if (window._chronometerFrozenMs != null && !sw.running && window._chronometerFrozenMs > 0) {
@@ -45,12 +48,13 @@
             const startMs = new Date(state.start_timestamp).getTime();
             const nowMs = Date.now();
             if (nowMs < startMs) {
-                window._chronometerRunning = false;
-                window._chronometerStartPerf = null;
+                const delayUntilStartMs = startMs - nowMs;
+                window._chronometerRunning = true;
                 window._chronometerFrozenMs = 0;
+                window._chronometerStartPerf = performance.now() + delayUntilStartMs;
             } else {
                 const serverElapsedMs = nowMs - startMs;
-                if (!window._chronometerRunning || window._chronometerStartPerf === null || Math.abs((performance.now() - window._chronometerStartPerf) - serverElapsedMs) > 300) {
+                if (!window._chronometerRunning || window._chronometerStartPerf === null || Math.abs((performance.now() - window._chronometerStartPerf) - serverElapsedMs) > 250) {
                     window._chronometerStartPerf = performance.now() - serverElapsedMs;
                 }
                 window._chronometerRunning = true;

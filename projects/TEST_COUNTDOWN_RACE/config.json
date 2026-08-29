@@ -1,0 +1,19 @@
+{
+  "name": "TEST_COUNTDOWN_RACE",
+  "race_type": "",
+  "organizer": "",
+  "city": "",
+  "race_date": "2026-08-29",
+  "start_time": "",
+  "description": "",
+  "is_lap_race": false,
+  "is_time_trial": true,
+  "has_subcategories": false,
+  "official_left_title": "Finiş Hakemi",
+  "official_left_name": "",
+  "official_right_title": "Yarış Komiseri",
+  "official_right_name": "",
+  "logo_left": null,
+  "logo_right": null,
+  "active_file_path": null
+}

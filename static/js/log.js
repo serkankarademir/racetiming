@@ -35,7 +35,7 @@ async function loadCategories() {
 async function loadAthleteOptions() {
     const athletes = await api('/api/athletes');
     const select = document.getElementById('athlete-select');
-    select.innerHTML = '<option value="">Bir sporcu seçin...</option>';
+    select.innerHTML = '<option value="">Tüm Sporcular</option>';
     athletes.forEach(a => select.insertAdjacentHTML(
         'beforeend',
         `<option value="${a.id}">#${a.bib_number} - ${a.first_name} ${a.last_name}</option>`,
@@ -324,20 +324,138 @@ document.getElementById('btnLogAddLap')?.addEventListener('click', async () => {
     } catch (err) { await dialogs.alert(err.message); }
 });
 
+function getLocalComputerDateTimeStr(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function getLocalTimestampCompact(d = new Date()) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function getLogExportParams(format) {
+    const exportMoment = new Date();
+    const localPrintTime = getLocalComputerDateTimeStr(exportMoment);
+    const clientTimestamp = getLocalTimestampCompact(exportMoment);
+    const tz = window.clientTZ || ((typeof Intl !== 'undefined' && Intl.DateTimeFormat) ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC');
+
+    const athleteSel = document.getElementById('athlete-select');
+    const athleteId = athleteSel ? athleteSel.value : '';
+    const catSel = document.getElementById('filter-category');
+    const categoryId = catSel ? catSel.value : '';
+    const lapInp = document.getElementById('filter-lap');
+    const lapNumber = lapInp ? lapInp.value : '';
+    const searchInp = document.getElementById('search-box');
+    const search = searchInp ? searchInp.value.trim() : '';
+
+    let subSegment = 'Tum_Sporcular';
+    if (athleteId && currentAthlete) {
+        const num = currentAthlete.bib_number || '';
+        const name = (currentAthlete.name || `${currentAthlete.first_name || ''}_${currentAthlete.last_name || ''}`).replace(/\s+/g, '_');
+        subSegment = `Sporcu_${num}_${name}`;
+    } else if (categoryId && catSel && catSel.selectedOptions && catSel.selectedOptions[0]) {
+        subSegment = (catSel.selectedOptions[0].text || '').replace(/\s+/g, '_');
+    }
+
+    const filename = `Kayit_Defteri_${subSegment}_${clientTimestamp}.${format}`;
+
+    const params = new URLSearchParams();
+    params.append('format', format);
+    if (athleteId) params.append('athlete_id', athleteId);
+    if (categoryId) params.append('category_id', categoryId);
+    if (lapNumber) params.append('lap_number', lapNumber);
+    if (search) params.append('search', search);
+    if (tz) params.append('timezone', tz);
+    params.append('client_time', localPrintTime);
+    params.append('client_timestamp', clientTimestamp);
+    params.append('filename', filename);
+
+    return { params, filename, tz, localPrintTime, clientTimestamp, athleteId, categoryId, lapNumber, search };
+}
+
+function updateLogExportLinks() {
+    const pdfBtn = document.getElementById('link-log-export-pdf');
+    const xlsxBtn = document.getElementById('link-log-export-xlsx');
+    if (pdfBtn) {
+        const { params } = getLogExportParams('pdf');
+        pdfBtn.href = `/api/logs/export?${params.toString()}`;
+    }
+    if (xlsxBtn) {
+        const { params } = getLogExportParams('xlsx');
+        xlsxBtn.href = `/api/logs/export?${params.toString()}`;
+    }
+}
+
+async function triggerLogExport(format) {
+    const { params, filename, tz } = getLogExportParams(format);
+    try {
+        const headers = {};
+        if (tz) headers['X-Timezone'] = tz;
+
+        const res = await fetch(`/api/logs/export?${params.toString()}`, {
+            method: 'GET',
+            headers: headers
+        });
+
+        if (!res.ok) {
+            console.error('Export request failed');
+            return;
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+    } catch (err) {
+        console.error('Export error:', err);
+    }
+}
+
+document.getElementById('link-log-export-pdf')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    triggerLogExport('pdf');
+});
+
+document.getElementById('link-log-export-xlsx')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    triggerLogExport('xlsx');
+});
+
+document.getElementById('athlete-select')?.addEventListener('change', (e) => {
+    loadAthleteLaps(e.target.value);
+    updateLogExportLinks();
+});
+
 document.getElementById('search-box')?.addEventListener('input', () => {
     clearTimeout(window._searchTimer);
-    window._searchTimer = setTimeout(loadLogs, 250);
+    window._searchTimer = setTimeout(() => {
+        loadLogs();
+        updateLogExportLinks();
+    }, 250);
 });
-document.getElementById('filter-category')?.addEventListener('change', loadLogs);
+document.getElementById('filter-category')?.addEventListener('change', () => {
+    loadLogs();
+    updateLogExportLinks();
+});
 document.getElementById('filter-lap')?.addEventListener('input', () => {
     clearTimeout(window._lapTimer);
-    window._lapTimer = setTimeout(loadLogs, 250);
+    window._lapTimer = setTimeout(() => {
+        loadLogs();
+        updateLogExportLinks();
+    }, 250);
 });
 document.getElementById('btn-clear-filters')?.addEventListener('click', () => {
     const sb = document.getElementById('search-box'); if (sb) sb.value = '';
     const fc = document.getElementById('filter-category'); if (fc) fc.value = '';
     const fl = document.getElementById('filter-lap'); if (fl) fl.value = '';
     loadLogs();
+    updateLogExportLinks();
 });
 
 // --- Inline Bib Assignment for Pending Log Entries ---
@@ -395,4 +513,5 @@ document.getElementById('log-table')?.addEventListener('click', async (e) => {
     setupAthleteLogTable();
     await Promise.allSettled([loadCategories(), loadAthleteOptions()]);
     await loadLogs();
+    updateLogExportLinks();
 })();

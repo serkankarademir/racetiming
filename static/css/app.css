@@ -621,6 +621,9 @@ table.data-table tbody tr:hover { background: var(--bg-elevated); }
     letter-spacing: 0.02em;
     line-height: 1;
 }
+.stopwatch-display.stopwatch-countdown {
+    color: var(--danger, #ef4444) !important;
+}
 .stopwatch-controls { display: flex; align-items: center; gap: 4px; }
 .stopwatch-controls button { padding: 3px 8px; font-size: 0.78rem; margin-left: 0; }
 
@@ -1024,26 +1027,29 @@ tr.row-dnf, tr.row-dns, tr.row-dq, tr.row-otl { color: var(--text-faint); }
     letter-spacing: 0.03em;
 }
 
-.start-option-card .time-input {
+.start-option-card .time-input,
+.start-option-card .date-input {
     width: 100%;
-    max-width: 160px;
     padding: 7px 12px;
-    font-size: 1rem;
+    font-size: 0.95rem;
     font-family: var(--font-mono);
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg-app);
     color: var(--text);
     transition: opacity 0.15s, border-color 0.15s;
+    box-sizing: border-box;
 }
 
-.start-option-card .time-input:disabled {
+.start-option-card .time-input:disabled,
+.start-option-card .date-input:disabled {
     opacity: 0.4;
     cursor: not-allowed;
     background: var(--bg-surface);
 }
 
-.start-option-card .time-input:focus:not(:disabled) {
+.start-option-card .time-input:focus:not(:disabled),
+.start-option-card .date-input:focus:not(:disabled) {
     border-color: var(--accent);
     outline: none;
     box-shadow: 0 0 0 2px var(--accent-soft);

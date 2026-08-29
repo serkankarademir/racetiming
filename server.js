@@ -1124,6 +1124,7 @@ function getClockState() {
 
     let isWaiting = false;
     let statusText = 'Kronometre Durduruldu';
+    let remainingSeconds = 0.0;
     if (state.finished) {
         statusText = 'Yarış Tamamlandı';
     } else if (state.running && state.start_timestamp) {
@@ -1132,6 +1133,7 @@ function getClockState() {
         if (now < startedAt) {
             isWaiting = true;
             statusText = 'Start Bekleniyor';
+            remainingSeconds = (startedAt - now) / 1000.0;
         } else {
             statusText = 'Kronometre Çalışıyor';
         }
@@ -1149,6 +1151,7 @@ function getClockState() {
         statusText: statusText,
         elapsed_seconds: Number(elapsedSeconds.toFixed(3)),
         elapsed_time: formatRaceTime(elapsedSeconds, true),
+        remaining_seconds: Number(remainingSeconds.toFixed(3)),
         start_timestamp: state.start_timestamp,
         is_time_trial: isTT
     };
@@ -1187,6 +1190,7 @@ function getApplicationState() {
 
     let isWaiting = false;
     let statusText = 'Kronometre Durduruldu';
+    let remainingSeconds = 0.0;
     if (clockState.finished) {
         statusText = 'Yarış Tamamlandı';
     } else if (clockState.running && clockState.start_timestamp) {
@@ -1195,6 +1199,7 @@ function getApplicationState() {
         if (now < startedAt) {
             isWaiting = true;
             statusText = 'Start Bekleniyor';
+            remainingSeconds = (startedAt - now) / 1000.0;
         } else {
             statusText = 'Kronometre Çalışıyor';
         }
@@ -1233,6 +1238,7 @@ function getApplicationState() {
             waiting: isWaiting,
             elapsed_seconds: Number(elapsedSeconds.toFixed(3)),
             elapsed_time: elapsedTimeStr,
+            remaining_seconds: Number(remainingSeconds.toFixed(3)),
             start_timestamp: clockState.start_timestamp,
             is_time_trial: isTT
         },
@@ -3200,12 +3206,35 @@ app.get('/api/timing/clock', requireActiveProject, (req, res) => {
 
 app.post('/api/timing/clock/start', requireActiveProject, (req, res) => {
     const customStartTime = req.body?.custom_start_time;
+    const customStartDate = req.body?.custom_start_date;
+    const clientTimestamp = req.body?.client_timestamp;
+    const startMode = req.body?.start_mode;
     const cfg = loadProjectConfig(activeProjectName) || {};
     const tz = req.timeZone || TimeService.getTimeZone();
     let startDt;
 
-    if (customStartTime) {
-        startDt = TimeService.getCustomStartTimestamp(customStartTime, cfg.race_date, tz);
+    if (startMode === 'custom' || customStartTime) {
+        if (customStartDate) {
+            const dateValidation = TimeService.parseDateParts(customStartDate);
+            if (!dateValidation) {
+                return res.status(400).json({ error: 'Geçersiz tarih formatı veya takvimde bulunmayan tarih. Lütfen GG.AA.YYYY veya YYYY-MM-DD formatında geçerli bir tarih girin.' });
+            }
+        }
+        if (customStartTime) {
+            const timeValidation = TimeService.parseTimeParts(customStartTime);
+            if (!timeValidation) {
+                return res.status(400).json({ error: 'Geçersiz saat formatı. Lütfen SS:DD:SS formatında geçerli bir saat girin (Örn: 14:26:35).' });
+            }
+        }
+
+        startDt = TimeService.getCustomStartTimestamp(customStartTime, customStartDate || cfg.race_date || null, tz);
+    } else if (clientTimestamp) {
+        const clientDt = new Date(clientTimestamp);
+        if (!isNaN(clientDt.getTime())) {
+            startDt = clientDt;
+        } else {
+            startDt = TimeService.now();
+        }
     } else {
         startDt = TimeService.now();
     }
@@ -3218,8 +3247,9 @@ app.post('/api/timing/clock/start', requireActiveProject, (req, res) => {
     const initialElapsed = isWaiting ? 0.0 : Math.max(0.0, diffSecs);
 
     console.log(`[Diagnostic - Stopwatch Start Flow]`);
-    console.log(`  - Real Start Input   : ${customStartTime || 'NOW (Hemen Başlat)'}`);
-    console.log(`  - Configured Race Date: ${cfg.race_date || 'None (Using Today)'}`);
+    console.log(`  - Start Mode         : ${startMode || (customStartTime ? 'custom' : 'now')}`);
+    console.log(`  - Real Start Date    : ${customStartDate || cfg.race_date || 'Today'}`);
+    console.log(`  - Real Start Time    : ${customStartTime || 'NOW'}`);
     console.log(`  - Effective Timezone : ${tz}`);
     console.log(`  - Real Start Timestamp: ${startIso} (${startMs} ms)`);
     console.log(`  - Current Server Time : ${TimeService.formatISO(new Date(nowMs), tz)} (${nowMs} ms)`);
@@ -4826,6 +4856,324 @@ app.all(['/api/podium/export', '/api/results/podium/export'], requireActiveProje
 
 app.all('/api/results/export', requireActiveProject, handleResultsExport);
 publicationApp.all('/api/results/export', handleResultsExport);
+
+function handleLogsExport(req, res) {
+    if (!activeProjectName) {
+        return res.status(400).json({ error: 'Aktif bir yarış projesi bulunamadı.' });
+    }
+    const data = loadProjectData(activeProjectName);
+    const cfg = loadProjectConfig(activeProjectName) || {};
+    const isTT = isTimeTrialRace(cfg);
+    const isLapRace = cfg?.is_lap_race !== false && (cfg?.race_type === 'turlu' || cfg?.race_type === 'Yol Yarışı' || cfg?.is_lap_race === true);
+
+    const athleteId = req.query.athlete_id ? Number(req.query.athlete_id) : (req.body?.athlete_id ? Number(req.body.athlete_id) : null);
+    const categoryId = req.query.category_id ? Number(req.query.category_id) : (req.body?.category_id ? Number(req.body.category_id) : null);
+    const lapNumber = req.query.lap_number ? Number(req.query.lap_number) : (req.body?.lap_number ? Number(req.body.lap_number) : null);
+    const search = (req.query.search || req.body?.search || '').toLowerCase().trim();
+    const format = (req.query.format || req.body?.format || 'xlsx').toLowerCase();
+    const clientTimestamp = req.body?.client_timestamp || req.query?.client_timestamp || null;
+    const clientPrintTime = req.body?.client_time || req.body?.print_time || req.query?.client_time || req.query?.print_time || null;
+
+    const formatDistanceKm = (distKm) => {
+        if (distKm == null || isNaN(distKm) || distKm <= 0) return '-';
+        const num = Number(distKm);
+        if (Number.isInteger(num)) return `${num} km`;
+        const fixed = num.toFixed(2);
+        return `${fixed.replace(/\.?0+$/, '')} km`;
+    };
+
+    let distStr = '-';
+    if (cfg && (cfg.total_distance_km || cfg.race_distance_km)) {
+        distStr = formatDistanceKm(parseFloat(cfg.total_distance_km || cfg.race_distance_km));
+    }
+
+    const metadata = {
+        date: TimeService.formatDisplayDate(cfg?.race_date, req.timeZone),
+        time: cfg?.start_time || '--:--:--',
+        distance: distStr,
+        avg_speed: '-',
+        is_lap_race: isLapRace
+    };
+
+    const reportTitle = 'Kayıt Defteri';
+    const raceName = cfg?.name || 'Yarış';
+
+    let subtitleStr = 'Tüm Sporcular';
+    let columns = [];
+    let rows = [];
+
+    if (athleteId) {
+        const athlete = data.athletes.find(a => a.id === athleteId);
+        if (!athlete) {
+            return res.status(404).json({ error: 'Sporcu bulunamadı' });
+        }
+        const cat = athlete ? data.categories.find(c => c.id === athlete.category_id) : null;
+        subtitleStr = `#${athlete.bib_number} - ${athlete.first_name} ${athlete.last_name}`.trim();
+        if (cat && cat.name) subtitleStr += ` (${cat.name})`;
+
+        const laps = data.laps
+            .filter(l => l.athlete_id === athleteId)
+            .sort((a, b) => (a.lap_number || 0) - (b.lap_number || 0));
+
+        let baselineSeconds = 0.0;
+        rows = laps.map(l => {
+            let passageTime = '';
+            let formattedTimestamp = l.timestamp || '';
+            if (l.timestamp) {
+                formattedTimestamp = TimeService.formatLogTimestamp(l.timestamp, req.timeZone);
+                passageTime = TimeService.formatTimeStr(l.timestamp, true, req.timeZone);
+            }
+
+            let lapTimeStr = '--';
+            let totalTimeStr = l.corrected_time || '-';
+            let statusLabel = 'Kayıtlı';
+            if (l.removed) statusLabel = 'Silindi';
+            else if (l.edited) statusLabel = 'Düzenlendi';
+            else if (l.manual_entry) statusLabel = 'Manuel';
+
+            if (isTT) {
+                const lapNumDisplay = l.lap_number === 1 ? 'Start (1)' : (l.lap_number === 2 ? 'Finiş (2)' : l.lap_number);
+                lapTimeStr = l.lap_number >= 2 ? (l.corrected_time || '--') : '--';
+                totalTimeStr = l.lap_number >= 2 ? (l.corrected_time || '--') : '--';
+
+                return {
+                    log_no: l.id,
+                    bib_number: athlete.bib_number,
+                    first_name: athlete.first_name,
+                    last_name: athlete.last_name,
+                    license_number: athlete.license_number || '-',
+                    team: athlete.team || '-',
+                    category_name: cat ? cat.name : 'Genel',
+                    athlete_start_time: getAthleteStartTime(athlete) || '-',
+                    lap_number: lapNumDisplay,
+                    passage_time: passageTime,
+                    timestamp: formattedTimestamp,
+                    raw_time: l.raw_time,
+                    lap_time: lapTimeStr,
+                    total_time: totalTimeStr,
+                    status_label: statusLabel,
+                    source: l.source || '-'
+                };
+            }
+
+            const totalSeconds = timeStrToSeconds(l.corrected_time);
+            const lapSeconds = Math.max(0.0, totalSeconds - baselineSeconds);
+            baselineSeconds = totalSeconds;
+            lapTimeStr = formatRaceTime(lapSeconds, isTT);
+
+            return {
+                log_no: l.id,
+                bib_number: athlete.bib_number,
+                first_name: athlete.first_name,
+                last_name: athlete.last_name,
+                license_number: athlete.license_number || '-',
+                team: athlete.team || '-',
+                category_name: cat ? cat.name : 'Genel',
+                lap_number: l.lap_number,
+                passage_time: passageTime,
+                timestamp: formattedTimestamp,
+                raw_time: l.raw_time,
+                lap_time: lapTimeStr,
+                total_time: l.corrected_time || '-',
+                status_label: statusLabel,
+                source: l.source || '-'
+            };
+        });
+
+        columns = [
+            { key: 'log_no', label: 'Kayıt No', minWidth: 24, align: 'center' },
+            { key: 'bib_number', label: 'Numara', minWidth: 30, align: 'center' },
+            { key: 'first_name', label: 'Ad', minWidth: 44, align: 'left' },
+            { key: 'last_name', label: 'Soyad', minWidth: 44, align: 'left' },
+            { key: 'license_number', label: 'Lisans', minWidth: 44, align: 'left' },
+            { key: 'team', label: 'Takım', minWidth: 50, align: 'left' },
+            { key: 'category_name', label: 'Kategori', minWidth: 44, align: 'left' }
+        ];
+
+        if (isTT) {
+            columns.push({ key: 'athlete_start_time', label: 'Çıkış Saati', minWidth: 44, align: 'center' });
+        }
+
+        columns.push(
+            { key: 'lap_number', label: 'Tur', minWidth: 24, align: 'center' },
+            { key: 'passage_time', label: 'Geçiş Saati', minWidth: 46, align: 'center' },
+            { key: 'lap_time', label: 'Tur Zamanı', minWidth: 46, align: 'center' },
+            { key: 'total_time', label: isTT ? 'Net Zaman' : 'Toplam Süre', minWidth: 48, align: 'center' },
+            { key: 'status_label', label: 'Durum', minWidth: 36, align: 'center' },
+            { key: 'source', label: 'Kaynak', minWidth: 38, align: 'center' }
+        );
+    } else {
+        if (categoryId) {
+            const cat = data.categories.find(c => c.id === categoryId);
+            if (cat) subtitleStr = cat.name;
+        }
+
+        let laps = [...data.laps];
+        laps = laps.map(l => {
+            if (l.pending || !l.athlete_id) {
+                let passageTime = '';
+                let formattedTimestamp = l.timestamp || '';
+                if (l.timestamp) {
+                    formattedTimestamp = TimeService.formatLogTimestamp(l.timestamp, req.timeZone);
+                    passageTime = TimeService.formatTimeStr(l.timestamp, true, req.timeZone);
+                }
+                return {
+                    log_no: l.id,
+                    id: l.id,
+                    athlete_id: null,
+                    bib_number: l.bib_number || '',
+                    first_name: 'Bilinmeyen',
+                    last_name: 'Bilinmeyen',
+                    license_number: '-',
+                    team: '-',
+                    category_name: 'Bilinmeyen',
+                    category_id: null,
+                    athlete_start_time: '-',
+                    lap_number: l.lap_number || '-',
+                    passage_time: passageTime,
+                    timestamp: formattedTimestamp,
+                    raw_time: l.raw_time,
+                    corrected_time: l.corrected_time || l.raw_time,
+                    net_time: '--',
+                    status_label: 'Bekliyor',
+                    source: l.source || 'Manual (Bekliyor)',
+                    pending: true,
+                    removed: Boolean(l.removed)
+                };
+            }
+
+            const athlete = data.athletes.find(a => a.id === l.athlete_id);
+            const cat = athlete ? data.categories.find(c => c.id === athlete.category_id) : null;
+            const athleteStartTime = athlete ? getAthleteStartTime(athlete) : null;
+
+            let passageTime = '';
+            let formattedTimestamp = l.timestamp || '';
+            if (l.timestamp) {
+                formattedTimestamp = TimeService.formatLogTimestamp(l.timestamp, req.timeZone);
+                passageTime = TimeService.formatTimeStr(l.timestamp, true, req.timeZone);
+            }
+
+            let netTime = l.corrected_time || '-';
+            let statusLabel = 'Kayıtlı';
+            if (l.removed) statusLabel = 'Silindi';
+            else if (l.edited) statusLabel = 'Düzenlendi';
+            else if (l.manual_entry) statusLabel = 'Manuel';
+            else if (athlete) {
+                const authStatus = getAthleteAuthoritativeStatus(athlete, data);
+                if (authStatus && authStatus.label) statusLabel = authStatus.label;
+            }
+
+            if (isTT) {
+                netTime = (l.lap_number >= 2 || (athlete && athlete.status === 'finished' && l.corrected_time && l.corrected_time !== '-')) ? l.corrected_time : '--';
+            }
+
+            return {
+                log_no: l.id,
+                id: l.id,
+                athlete_id: l.athlete_id,
+                bib_number: athlete ? athlete.bib_number : '-',
+                first_name: athlete ? athlete.first_name : '',
+                last_name: athlete ? athlete.last_name : '',
+                license_number: athlete ? (athlete.license_number || '-') : '-',
+                team: athlete ? (athlete.team || '-') : '-',
+                category_name: cat ? cat.name : (data.categories[0] ? data.categories[0].name : 'Genel'),
+                category_id: athlete ? athlete.category_id : null,
+                athlete_start_time: athleteStartTime || '-',
+                lap_number: l.lap_number || '-',
+                passage_time: passageTime,
+                timestamp: formattedTimestamp,
+                raw_time: l.raw_time,
+                corrected_time: l.corrected_time || '-',
+                net_time: netTime,
+                status_label: statusLabel,
+                source: l.source || '-',
+                pending: false,
+                removed: Boolean(l.removed)
+            };
+        });
+
+        if (categoryId) laps = laps.filter(l => l.category_id === categoryId);
+        if (lapNumber) laps = laps.filter(l => Number(l.lap_number) === lapNumber);
+        if (search) {
+            laps = laps.filter(l => {
+                const bib = String(l.bib_number || '');
+                const fn = (l.first_name || '').toLowerCase();
+                const ln = (l.last_name || '').toLowerCase();
+                const full = `${fn} ${ln}`;
+                return bib.includes(search) || fn.includes(search) || ln.includes(search) || full.includes(search);
+            });
+        }
+
+        laps.sort((a, b) => b.id - a.id);
+        rows = laps;
+
+        columns = [
+            { key: 'log_no', label: 'Sıra No', minWidth: 24, align: 'center' },
+            { key: 'bib_number', label: 'Numara', minWidth: 30, align: 'center' },
+            { key: 'first_name', label: 'Ad', minWidth: 44, align: 'left' },
+            { key: 'last_name', label: 'Soyad', minWidth: 44, align: 'left' },
+            { key: 'license_number', label: 'Lisans', minWidth: 44, align: 'left' },
+            { key: 'team', label: 'Takım', minWidth: 50, align: 'left' },
+            { key: 'category_name', label: 'Kategori', minWidth: 44, align: 'left' }
+        ];
+
+        if (isTT) {
+            columns.push({ key: 'athlete_start_time', label: 'Çıkış Saati', minWidth: 44, align: 'center' });
+        }
+
+        columns.push(
+            { key: 'lap_number', label: 'Tur', minWidth: 24, align: 'center' },
+            { key: 'passage_time', label: 'Geçiş Zamanı', minWidth: 46, align: 'center' },
+            { key: 'raw_time', label: 'Kronometre', minWidth: 46, align: 'center' },
+            { key: 'corrected_time', label: isTT ? 'Net Zaman' : 'Düzeltilmiş Zaman', minWidth: 48, align: 'center' },
+            { key: 'status_label', label: 'Durum', minWidth: 36, align: 'center' },
+            { key: 'source', label: 'Kaynak', minWidth: 38, align: 'center' }
+        );
+    }
+
+    // Allow override columns if provided in POST body
+    if (req.method === 'POST' && req.body && Array.isArray(req.body.columns) && req.body.columns.length > 0) {
+        columns = req.body.columns;
+    }
+    if (req.method === 'POST' && req.body && Array.isArray(req.body.rows)) {
+        rows = req.body.rows;
+    }
+
+    const summaryStr = `Toplam Kayıt: ${rows.length}`;
+    const exportFilename = req.body?.filename || req.query?.filename || TimeService.generateReportFilename('Kayit_Defteri', subtitleStr, format, clientTimestamp, req.timeZone);
+
+    if (format === 'pdf') {
+        return generateDynamicPDF(res, {
+            reportTitle,
+            raceName,
+            subtitle: subtitleStr,
+            metadata,
+            config: cfg,
+            columns,
+            rows,
+            summary: summaryStr,
+            filename: exportFilename,
+            timeZone: req.timeZone,
+            printTime: clientPrintTime
+        });
+    } else {
+        return generateDynamicExcel(res, {
+            reportTitle,
+            raceName,
+            subtitle: subtitleStr,
+            metadata,
+            config: cfg,
+            columns,
+            rows,
+            summary: summaryStr,
+            filename: exportFilename,
+            timeZone: req.timeZone
+        });
+    }
+}
+
+app.all('/api/logs/export', requireActiveProject, handleLogsExport);
+publicationApp.all('/api/logs/export', handleLogsExport);
 
 // --- Logs API ---
 app.get('/api/logs', requireActiveProject, (req, res) => {

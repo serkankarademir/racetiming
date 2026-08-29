@@ -77,10 +77,18 @@
                 <div class="radio-content">
                     <label for="startModeCustom" class="option-header" style="cursor: pointer;"><span class="option-icon">🕒</span> Kronometreyi gerçek start saatinde başlat</label>
                     <div class="custom-time-block">
-                        <label for="customStartTimeInput" class="input-label">Gerçek Start Saati</label>
-                        <input type="time" id="customStartTimeInput" step="1" class="form-control time-input" disabled>
+                        <div class="datetime-inputs-row" style="display: flex; gap: 12px; align-items: flex-end; margin-top: 6px; flex-wrap: wrap;">
+                            <div class="datetime-input-group" style="flex: 1; min-width: 140px;">
+                                <label for="customStartDateInput" class="input-label">Tarih</label>
+                                <input type="date" id="customStartDateInput" class="form-control date-input" disabled style="width: 100%;">
+                            </div>
+                            <div class="datetime-input-group" style="flex: 1; min-width: 130px;">
+                                <label for="customStartTimeInput" class="input-label">Saat</label>
+                                <input type="time" id="customStartTimeInput" step="1" class="form-control time-input" disabled style="width: 100%;">
+                            </div>
+                        </div>
                     </div>
-                    <div class="option-desc">Girilen gerçek start saatine göre kronometre gelecekte ise start anında başlar, geçmişte ise geçen süreyi hesaplar.</div>
+                    <div class="option-desc">Girilen gerçek start tarih ve saatine göre kronometre gelecekte ise start anında başlar, geçmişte ise geçen süreyi hesaplar.</div>
                 </div>
             </div>
         </div>

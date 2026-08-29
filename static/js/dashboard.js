@@ -255,27 +255,66 @@ function updateRealtimeStatuses(elapsedSecs) {
 function updateClockTick() {
     const el = document.getElementById('stopwatchDisplay');
     let elapsedSecs = 0;
+
     if (el) {
-        let elapsedMs = 0;
-        if (typeof window.getCurrentChronometerElapsedMs === 'function') {
-            elapsedMs = window.getCurrentChronometerElapsedMs();
-        } else if (latestClockState) {
-            if (latestClockState.running && latestClockState.start_timestamp) {
-                const startMs = new Date(latestClockState.start_timestamp).getTime();
-                const nowMs = Date.now();
-                elapsedMs = Math.max(0, nowMs - startMs);
+        let isCountdown = false;
+        let displaySecs = 0;
+
+        const sw = (latestClockState)
+            || (window.ApplicationState && window.ApplicationState.state && window.ApplicationState.state.stopwatchState)
+            || {};
+
+        if (sw.running && sw.start_timestamp) {
+            const startMs = new Date(sw.start_timestamp).getTime();
+            const nowMs = Date.now();
+            const diffMs = startMs - nowMs;
+
+            if (diffMs > 0) {
+                // STATE 1 — BEFORE RACE START:
+                // race_start_timestamp > current_timestamp
+                // Show millisecond-accurate countdown in RED
+                isCountdown = true;
+                displaySecs = diffMs / 1000.0;
+                elapsedSecs = 0;
             } else {
-                elapsedMs = (latestClockState.elapsed_seconds || latestClockState.frozen_elapsed_seconds || 0.0) * 1000;
+                // STATE 2 — RACE STARTED:
+                // race_start_timestamp <= current_timestamp
+                // Show elapsed stopwatch time in WHITE
+                isCountdown = false;
+                const elapsedMs = Math.max(0, nowMs - startMs);
+                displaySecs = elapsedMs / 1000.0;
+                elapsedSecs = displaySecs;
             }
+        } else if (sw.running) {
+            isCountdown = false;
+            let elapsedMs = 0;
+            if (typeof window.getCurrentChronometerElapsedMs === 'function') {
+                elapsedMs = window.getCurrentChronometerElapsedMs();
+            } else {
+                elapsedMs = (sw.elapsed_seconds || 0) * 1000;
+            }
+            displaySecs = elapsedMs / 1000.0;
+            elapsedSecs = displaySecs;
+        } else {
+            // STOPPED / PAUSED / FINISHED
+            isCountdown = false;
+            let elapsedMs = (sw.elapsed_seconds || sw.frozen_elapsed_seconds || 0.0) * 1000;
+            displaySecs = elapsedMs / 1000.0;
+            elapsedSecs = displaySecs;
         }
 
-        elapsedSecs = elapsedMs / 1000.0;
-        el.textContent = formatRaceTimeClient(elapsedSecs, true);
+        el.textContent = formatRaceTimeClient(displaySecs, true);
+
+        if (isCountdown) {
+            el.classList.add('stopwatch-countdown');
+        } else {
+            el.classList.remove('stopwatch-countdown');
+        }
     }
 
     updateRealtimeStatuses(elapsedSecs);
 
-    const isRunning = (typeof window !== 'undefined' && window._chronometerRunning) || (latestClockState && latestClockState.running);
+    const isRunning = (latestClockState && latestClockState.running) || (typeof window !== 'undefined' && window._chronometerRunning);
     if (isRunning) {
         clockAnimFrame = requestAnimationFrame(updateClockTick);
     } else {
@@ -310,28 +349,104 @@ async function refreshClock() {
 }
 
 // --- Race Start Dialog with Keyboard Shortcuts & Session Storage ---
+function getLocalCurrentDateStr() {
+    const now = new Date();
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function getLocalCurrentTimeStr() {
+    const now = new Date();
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+function validateClientDate(dateStr) {
+    if (!dateStr || typeof dateStr !== 'string') return null;
+    const str = dateStr.trim();
+    let y, m, d;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+        [y, m, d] = str.split('-').map(Number);
+    } else if (/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(str)) {
+        [d, m, y] = str.split('.').map(Number);
+    } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(str)) {
+        [d, m, y] = str.split('/').map(Number);
+    } else {
+        return null;
+    }
+
+    if (isNaN(y) || isNaN(m) || isNaN(d)) return null;
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+
+    const testDt = new Date(y, m - 1, d);
+    if (testDt.getFullYear() !== y || testDt.getMonth() !== m - 1 || testDt.getDate() !== d) {
+        return null; // Invalid day for month (e.g. Feb 31st)
+    }
+
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    return {
+        year: y,
+        month: m,
+        day: d,
+        isoDate: `${y}-${pad(m)}-${pad(d)}`,
+        displayDate: `${pad(d)}.${pad(m)}.${y}`
+    };
+}
+
+function validateClientTime(timeStr) {
+    if (!timeStr || typeof timeStr !== 'string') return null;
+    const str = timeStr.trim();
+    const parts = str.split(':');
+    if (parts.length < 2 || parts.length > 3) return null;
+
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    let s = 0;
+
+    if (isNaN(h) || h < 0 || h > 23) return null;
+    if (isNaN(m) || m < 0 || m > 59) return null;
+
+    if (parts[2]) {
+        const sVal = parseFloat(parts[2]);
+        if (isNaN(sVal) || sVal < 0 || sVal >= 60) return null;
+        s = sVal;
+    }
+
+    const pad = (n, len = 2) => String(n).padStart(len, '0');
+    return {
+        hour: h,
+        minute: m,
+        second: s,
+        formatted: `${pad(h)}:${pad(m)}:${pad(Math.floor(s))}`
+    };
+}
+
 function updateStartModalState(mode) {
     const isCustom = mode === 'custom';
-    const customInput = document.getElementById('customStartTimeInput');
+    const dateInput = document.getElementById('customStartDateInput');
+    const timeInput = document.getElementById('customStartTimeInput');
     const cardNow = document.getElementById('optionCardNow');
     const cardCustom = document.getElementById('optionCardCustom');
 
-    if (customInput) {
-        customInput.disabled = !isCustom;
+    if (dateInput) {
+        dateInput.disabled = !isCustom;
+        if (isCustom && !dateInput.value) {
+            const savedDate = sessionStorage.getItem('startRace_lastCustomDate');
+            dateInput.value = savedDate || getLocalCurrentDateStr();
+        }
+    }
+
+    if (timeInput) {
+        timeInput.disabled = !isCustom;
         if (isCustom) {
-            if (!customInput.value) {
+            if (!timeInput.value) {
                 const savedTime = sessionStorage.getItem('startRace_lastCustomTime');
-                if (savedTime) {
-                    customInput.value = savedTime;
-                } else {
-                    const now = new Date();
-                    const hh = String(now.getHours()).padStart(2, '0');
-                    const mm = String(now.getMinutes()).padStart(2, '0');
-                    const ss = String(now.getSeconds()).padStart(2, '0');
-                    customInput.value = `${hh}:${mm}:${ss}`;
-                }
+                timeInput.value = savedTime || getLocalCurrentTimeStr();
             }
-            setTimeout(() => customInput.focus(), 50);
+            setTimeout(() => {
+                if (dateInput) dateInput.focus();
+                else timeInput.focus();
+            }, 50);
         }
     }
 
@@ -342,6 +457,19 @@ function updateStartModalState(mode) {
 function openStartModal() {
     const modal = document.getElementById('raceStartOverlay');
     if (!modal) return;
+
+    const dateInput = document.getElementById('customStartDateInput');
+    const timeInput = document.getElementById('customStartTimeInput');
+
+    // Default to current local computer date and time
+    const currDate = getLocalCurrentDateStr();
+    const currTime = getLocalCurrentTimeStr();
+
+    const savedDate = sessionStorage.getItem('startRace_lastCustomDate');
+    const savedTime = sessionStorage.getItem('startRace_lastCustomTime');
+
+    if (dateInput) dateInput.value = savedDate || currDate;
+    if (timeInput) timeInput.value = savedTime || currTime;
 
     const lastMode = sessionStorage.getItem('startRace_lastMode') || 'now';
     const radioToSelect = document.querySelector(`input[name="startMode"][value="${lastMode}"]`) || document.querySelector('input[name="startMode"][value="now"]');
@@ -398,24 +526,49 @@ async function confirmStartRace() {
         sessionStorage.setItem('startRace_lastMode', mode);
 
         if (mode === 'custom') {
-            const value = document.getElementById('customStartTimeInput')?.value;
-            if (!value) { 
-                if (typeof dialogs !== 'undefined' && dialogs.alert) {
-                    await dialogs.alert('Bir başlangıç saati girin.');
-                } else {
-                    alert('Bir başlangıç saati girin.');
-                }
-                return; 
+            const dateVal = document.getElementById('customStartDateInput')?.value?.trim();
+            const timeVal = document.getElementById('customStartTimeInput')?.value?.trim();
+
+            if (!dateVal) {
+                const msg = 'Lütfen geçerli bir başlangıç tarihi seçin veya girin (Örn: 29.08.2026).';
+                if (typeof dialogs !== 'undefined' && dialogs.alert) await dialogs.alert(msg);
+                else alert(msg);
+                return;
             }
-            payload.custom_start_time = value;
-            sessionStorage.setItem('startRace_lastCustomTime', value);
+
+            const parsedDate = validateClientDate(dateVal);
+            if (!parsedDate) {
+                const msg = 'Geçersiz tarih: Lütfen takvimde mevcut olan geçerli bir tarih girin (Örn: 29.08.2026).';
+                if (typeof dialogs !== 'undefined' && dialogs.alert) await dialogs.alert(msg);
+                else alert(msg);
+                return;
+            }
+
+            if (!timeVal) {
+                const msg = 'Lütfen geçerli bir başlangıç saati girin (Örn: 14:26:35).';
+                if (typeof dialogs !== 'undefined' && dialogs.alert) await dialogs.alert(msg);
+                else alert(msg);
+                return;
+            }
+
+            const parsedTime = validateClientTime(timeVal);
+            if (!parsedTime) {
+                const msg = 'Geçersiz saat: Lütfen geçerli bir saat girin (Örn: 14:26:35).';
+                if (typeof dialogs !== 'undefined' && dialogs.alert) await dialogs.alert(msg);
+                else alert(msg);
+                return;
+            }
+
+            payload.custom_start_date = parsedDate.isoDate;
+            payload.custom_start_time = timeVal;
+            sessionStorage.setItem('startRace_lastCustomDate', parsedDate.isoDate);
+            sessionStorage.setItem('startRace_lastCustomTime', timeVal);
         } else {
             // "Hemen Başlat":
-            // 1. Obtain a monotonic high-resolution timestamp at this exact moment
+            // Synchronize with client-side exact instant click timestamp
+            payload.client_timestamp = new Date().toISOString();
             const startTimestamp = performance.now();
-            // 2. Set that timestamp as the chronometer start reference
             window._chronometerStartPerf = startTimestamp;
-            // 3. Set elapsed time to 0
             window._chronometerRunning = true;
             window._chronometerFrozenMs = 0;
 
@@ -424,7 +577,6 @@ async function confirmStartRace() {
             if (el) {
                 el.textContent = formatRaceTimeClient(0, true);
             }
-            // 4. Start the display/update loop immediately
             if (clockAnimFrame) {
                 cancelAnimationFrame(clockAnimFrame);
                 clockAnimFrame = null;
@@ -479,7 +631,7 @@ document.querySelectorAll('input[name="startMode"]').forEach(radio => {
 });
 
 document.getElementById('optionCardNow')?.addEventListener('click', (e) => {
-    if (e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
+    if (e.target.id !== 'customStartDateInput' && e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
         const radio = document.getElementById('startModeNow');
         if (radio) {
             radio.checked = true;
@@ -489,7 +641,7 @@ document.getElementById('optionCardNow')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('optionCardCustom')?.addEventListener('click', (e) => {
-    if (e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
+    if (e.target.id !== 'customStartDateInput' && e.target.id !== 'customStartTimeInput' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'LABEL') {
         const radio = document.getElementById('startModeCustom');
         if (radio) {
             radio.checked = true;
