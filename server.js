@@ -53,6 +53,31 @@ function getNextCategoryColor(existingCats = []) {
 }
 import { TimeService } from './timeService.js';
 import { createUmutPackage, extractUmutPackage, buildUmutBuffer } from './umutService.js';
+import {
+    initDatabase,
+    getDb,
+    runInTransaction,
+    listRaces,
+    loadRaceConfig,
+    saveRaceConfig,
+    loadRaceData,
+    saveRaceData,
+    loadClockState as loadRaceClockState,
+    saveClockState as saveRaceClockState,
+    deleteRace as deleteDbRace,
+    renameRace as renameDbRace,
+    duplicateRace as duplicateDbRace,
+    getRecentProjects as getDbRecentProjects,
+    addRecentProject as addDbRecentProject,
+    getDatabaseStats,
+    checkDatabaseIntegrity,
+    backupDatabase as backupSqliteDatabase,
+    restoreDatabase as restoreSqliteDatabase,
+    getDatabasePath
+} from './database.js';
+
+// Initialize SQLite Database and run auto-migrations
+initDatabase();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -659,35 +684,17 @@ function syncPublishingConfigFromProject(cfg) {
         if (globalSettings.apiKey) publicationState.apiKey = globalSettings.apiKey;
     }
 }
-const RECENT_PROJECTS_FILE = path.join(INSTANCE_DIR, 'recent_projects.json');
-
 function getRecentProjects() {
-    if (!fs.existsSync(RECENT_PROJECTS_FILE)) return [];
-    try {
-        return JSON.parse(fs.readFileSync(RECENT_PROJECTS_FILE, 'utf-8'));
-    } catch (e) {
-        return [];
-    }
+    return getDbRecentProjects();
 }
 
 function addRecentProject(name) {
-    let recent = getRecentProjects();
-    recent = recent.filter(n => n !== name);
-    recent.unshift(name);
-    if (recent.length > 10) recent = recent.slice(0, 10);
-    atomicWriteJsonSync(RECENT_PROJECTS_FILE, recent);
+    if (!name) return;
+    addDbRecentProject(name);
 }
 
 function listProjects() {
-    if (!fs.existsSync(PROJECTS_DIR)) return [];
-    return fs.readdirSync(PROJECTS_DIR).filter(item => {
-        try {
-            const fullPath = path.join(PROJECTS_DIR, item);
-            return fs.statSync(fullPath).isDirectory() && validateProjectName(item).valid;
-        } catch (e) {
-            return false;
-        }
-    });
+    return listRaces();
 }
 
 // Auto-open most recent project if available, or stay null
@@ -729,25 +736,9 @@ function getDataFile(name) {
     return path.join(getProjectDir(name), 'data.json');
 }
 
-const warnedConfigFiles = new Set();
-const warnedClockFiles = new Set();
-
 function loadProjectConfig(name) {
-    const file = getConfigFile(name);
-    if (!fs.existsSync(file)) return null;
-    try {
-        const cfg = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        if (cfg) {
-            console.log(`[RaceConfig] Loading race: name=${name} has_subcategories=${Boolean(cfg.has_subcategories)}`);
-        }
-        return cfg;
-    } catch (e) {
-        if (!warnedConfigFiles.has(file)) {
-            warnedConfigFiles.add(file);
-            console.warn(`[RaceConfig] Failed to parse config.json for project '${name}' (${file}):`, e.message);
-        }
-        return null;
-    }
+    if (!name) return null;
+    return loadRaceConfig(name);
 }
 
 function syncActiveUmutFile(name) {
@@ -766,31 +757,19 @@ function syncActiveUmutFile(name) {
 }
 
 function saveProjectConfig(name, config) {
-    if (config) {
-        console.log(`[RaceConfig] Saving race: name=${name} has_subcategories=${Boolean(config.has_subcategories)}`);
-    }
-    atomicWriteJsonSync(getConfigFile(name), config);
+    if (!name || !config) return;
+    saveRaceConfig(name, config);
     syncActiveUmutFile(name);
 }
 
 function loadClockState(name) {
-    const file = getClockFile(name);
-    if (!fs.existsSync(file)) {
-        return { running: false, start_timestamp: null, frozen_elapsed_seconds: 0.0 };
-    }
-    try {
-        return JSON.parse(fs.readFileSync(file, 'utf-8'));
-    } catch (e) {
-        if (!warnedClockFiles.has(file)) {
-            warnedClockFiles.add(file);
-            console.warn(`[ClockState] Failed to parse clock.json for project '${name}' (${file}):`, e.message);
-        }
-        return { running: false, start_timestamp: null, frozen_elapsed_seconds: 0.0 };
-    }
+    if (!name) return { running: false, start_timestamp: null, frozen_elapsed_seconds: 0.0 };
+    return loadRaceClockState(name);
 }
 
 function saveClockState(name, state) {
-    atomicWriteJsonSync(getClockFile(name), state);
+    if (!name || !state) return;
+    saveRaceClockState(name, state);
     syncActiveUmutFile(name);
 }
 
@@ -804,7 +783,17 @@ function displayExportValue(value) {
 function parseAthleteStringField(val) {
     if (val === null || val === undefined) return null;
     const s = String(val).trim();
-    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return null;
+    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '*') return null;
+    return s;
+}
+
+function parseAthleteGenderField(val) {
+    if (val === null || val === undefined) return null;
+    const s = String(val).trim();
+    if (s === '' || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '*') return null;
+    const lower = s.toLowerCase();
+    if (lower === 'erkek' || lower === 'e' || lower === 'male' || lower === 'm') return 'Erkek';
+    if (lower === 'kadın' || lower === 'kadin' || lower === 'k' || lower === 'female' || lower === 'f') return 'Kadın';
     return s;
 }
 
@@ -863,7 +852,7 @@ function sanitizeProjectData(data) {
             }
         }
 
-        ['first_name', 'last_name', 'license_number', 'team', 'athlete_start_time', 'print_start_time', 'saat'].forEach(f => {
+        ['first_name', 'last_name', 'gender', 'license_number', 'team', 'athlete_start_time', 'print_start_time', 'saat'].forEach(f => {
             if (athlete[f] != null) {
                 const s = String(athlete[f]).trim();
                 if (s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '') {
@@ -900,10 +889,8 @@ function sanitizeProjectData(data) {
 }
 
 function loadProjectData(name) {
-    const file = getDataFile(name);
-    let data;
-    if (!fs.existsSync(file)) {
-        data = {
+    if (!name) {
+        return {
             nextCategoryId: 1,
             nextSubcategoryId: 1,
             nextAthleteId: 1,
@@ -912,25 +899,12 @@ function loadProjectData(name) {
             athletes: [],
             laps: []
         };
-    } else {
-        try {
-            data = JSON.parse(fs.readFileSync(file, 'utf-8'));
-        } catch (e) {
-            data = {
-                nextCategoryId: 1,
-                nextAthleteId: 1,
-                nextLapId: 1,
-                categories: [],
-                athletes: [],
-                laps: []
-            };
-        }
     }
-
+    const data = loadRaceData(name);
     const { data: sanitized, dataModified } = sanitizeProjectData(data);
-    if (dataModified && name && fs.existsSync(file)) {
+    if (dataModified) {
         try {
-            atomicWriteJsonSync(file, sanitized);
+            saveRaceData(name, sanitized);
             syncActiveUmutFile(name);
         } catch (e) {
             console.error('[Sanitize] Failed to auto-save sanitized data:', e);
@@ -940,10 +914,9 @@ function loadProjectData(name) {
 }
 
 function saveProjectData(name, data) {
-    if (data) {
-        sanitizeProjectData(data);
-    }
-    atomicWriteJsonSync(getDataFile(name), data);
+    if (!name || !data) return;
+    sanitizeProjectData(data);
+    saveRaceData(name, data);
     syncActiveUmutFile(name);
 }
 
@@ -1587,7 +1560,7 @@ app.post('/api/project/open-umut', upload.single('file'), (req, res) => {
         }
 
         const tempFolder = path.join(INSTANCE_DIR, `temp_umut_${Date.now()}`);
-        const { config, data, manifest } = extractUmutPackage(source, tempFolder);
+        const { config, data, clock, manifest } = extractUmutPackage(source, tempFolder);
 
         const authoritativeRaceName = (config.name || config.race_name || manifest?.race_name || 'Yarış').trim();
         const val = validateProjectName(authoritativeRaceName);
@@ -1601,13 +1574,14 @@ app.post('/api/project/open-umut', upload.single('file'), (req, res) => {
         fs.cpSync(tempFolder, projectDir, { recursive: true });
         fs.rmSync(tempFolder, { recursive: true, force: true });
 
-        const updatedConfig = loadProjectConfig(targetName) || config;
-        updatedConfig.name = authoritativeRaceName || targetName;
+        const updatedConfig = { ...config, name: authoritativeRaceName || targetName };
         if (filePath) {
             updatedConfig.active_file_path = filePath;
         }
 
-        atomicWriteJsonSync(getConfigFile(targetName), updatedConfig);
+        saveProjectConfig(targetName, updatedConfig);
+        if (data) saveProjectData(targetName, data);
+        if (clock) saveClockState(targetName, clock);
 
         activeProjectName = targetName;
         addRecentProject(targetName);
@@ -1634,6 +1608,7 @@ app.delete('/api/project/:name', (req, res) => {
     }
     const name = val.name;
     if (activeProjectName === name) activeProjectName = null;
+    deleteDbRace(name);
     const dir = getProjectDir(name);
     if (fs.existsSync(dir)) {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -1653,12 +1628,19 @@ app.post('/api/project/:name/duplicate', (req, res) => {
     if (listProjects().includes(newName)) {
         return res.status(400).json({ error: `'${newName}' adında bir yarış zaten var` });
     }
+
+    try {
+        duplicateDbRace(sourceName, newName);
+    } catch (e) {
+        return res.status(400).json({ error: e.message || 'Yarış kopyalanamadı' });
+    }
+
     const sourceDir = getProjectDir(sourceName);
     const newDir = getProjectDir(newName);
-    if (!fs.existsSync(sourceDir)) {
-        return res.status(400).json({ error: `'${sourceName}' adında bir yarış bulunamadı` });
+    if (fs.existsSync(sourceDir)) {
+        fs.cpSync(sourceDir, newDir, { recursive: true });
     }
-    fs.cpSync(sourceDir, newDir, { recursive: true });
+
     const cfg = loadProjectConfig(newName) || {};
     cfg.name = newName;
     delete cfg.active_file_path; // clear active file path for duplicated race
@@ -1749,6 +1731,8 @@ app.put('/api/project/:name/settings', (req, res) => {
             return res.status(400).json({ error: `'${newName}' adında bir yarış zaten var` });
         }
 
+        renameDbRace(oldName, newName);
+
         const oldDir = getProjectDir(oldName);
         const newDir = getProjectDir(newName);
         if (fs.existsSync(oldDir)) {
@@ -1776,6 +1760,60 @@ app.put('/api/project/:name/settings', (req, res) => {
     cfg.name = targetName;
     saveProjectConfig(targetName, cfg);
     res.json(cfg);
+});
+
+// --- Dedicated SQLite Database Endpoints ---
+app.get('/api/database/status', (req, res) => {
+    try {
+        const stats = getDatabaseStats();
+        const integrity = checkDatabaseIntegrity();
+        res.json({
+            success: true,
+            stats,
+            integrity,
+            database_path: getDatabasePath()
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/database/backup', (req, res) => {
+    try {
+        const targetPath = req.body?.destination_path;
+        const backupFile = backupSqliteDatabase(targetPath);
+        res.json({
+            success: true,
+            backup_file: path.basename(backupFile),
+            backup_path: backupFile,
+            message: `SQLite veritabanı yedeği alındı: ${backupFile}`
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message || 'Veritabanı yedeği alınamadı' });
+    }
+});
+
+app.post('/api/database/restore', (req, res) => {
+    try {
+        const sourcePath = req.body?.source_path;
+        if (!sourcePath) return res.status(400).json({ error: 'Geri yüklenecek veritabanı dosya yolu belirtilmedi.' });
+        restoreSqliteDatabase(sourcePath);
+        res.json({
+            success: true,
+            message: 'SQLite veritabanı başarıyla geri yüklendi.'
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message || 'Veritabanı geri yüklenemedi' });
+    }
+});
+
+app.get('/api/database/integrity-check', (req, res) => {
+    try {
+        const result = checkDatabaseIntegrity();
+        res.json(result);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
 app.post('/api/project/backup', requireActiveProject, (req, res) => {
@@ -2362,6 +2400,7 @@ app.post('/api/athletes', requireActiveProject, (req, res) => {
         bib_number: bib,
         first_name: fn,
         last_name: ln,
+        gender: parseAthleteGenderField(body.gender),
         license_number: parseAthleteStringField(body.license_number),
         team: parseAthleteStringField(body.team),
         birth_year: (body.birth_year && !isNaN(Number(body.birth_year)) && Number(body.birth_year) > 0) ? Number(body.birth_year) : null,
@@ -2415,6 +2454,7 @@ app.put('/api/athletes/:id', requireActiveProject, (req, res) => {
         if (!ln) return res.status(400).json({ error: 'Soyad zorunludur' });
         data.athletes[idx].last_name = ln;
     }
+    if (body.gender !== undefined) data.athletes[idx].gender = parseAthleteGenderField(body.gender);
     if (body.license_number !== undefined) data.athletes[idx].license_number = parseAthleteStringField(body.license_number);
     if (body.team !== undefined) data.athletes[idx].team = parseAthleteStringField(body.team);
     if (body.birth_year !== undefined) {
@@ -2601,6 +2641,7 @@ function normalizeHeaderKey(h) {
         numara: 'bib_number', bib: 'bib_number', bib_number: 'bib_number', gogus_no: 'bib_number', gogus_numarasi: 'bib_number', sirt_no: 'bib_number', sirt_numarasi: 'bib_number',
         ad: 'first_name', isim: 'first_name', first_name: 'first_name', name: 'first_name', firstname: 'first_name', adi: 'first_name',
         soyad: 'last_name', soyisim: 'last_name', last_name: 'last_name', surname: 'last_name', lastname: 'last_name', soyadi: 'last_name',
+        cinsiyet: 'gender', cinsiyeti: 'gender', gender: 'gender', sex: 'gender', cins: 'gender', e_k: 'gender',
         lisans_no: 'license_number', lisans: 'license_number', license_number: 'license_number', license: 'license_number', uci_id: 'license_number', lisans_numarasi: 'license_number',
         takim: 'team', kulup: 'team', team: 'team', club: 'team', takimi: 'team', kulubu: 'team',
         dogum_yili: 'birth_year', birth_year: 'birth_year', year: 'birth_year', yil: 'birth_year', d_yili: 'birth_year', dogum: 'birth_year',
@@ -2866,6 +2907,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             if (existingAthlete) {
                 if (fn) existingAthlete.first_name = fn;
                 if (ln) existingAthlete.last_name = ln;
+                if (record.gender !== undefined) existingAthlete.gender = parseAthleteGenderField(record.gender);
                 if (record.license_number !== undefined) existingAthlete.license_number = parseAthleteStringField(record.license_number);
                 if (record.team !== undefined) existingAthlete.team = parseAthleteStringField(record.team);
                 if (record.birth_year !== undefined) existingAthlete.birth_year = (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null;
@@ -2889,6 +2931,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     bib_number: bib,
                     first_name: fn,
                     last_name: ln,
+                    gender: parseAthleteGenderField(record.gender),
                     license_number: parseAthleteStringField(record.license_number),
                     team: parseAthleteStringField(record.team),
                     birth_year: (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null,
@@ -2938,53 +2981,53 @@ app.get('/api/athletes/import-template', requireActiveProject, (req, res) => {
 
     if (hasSubcats && isTT) {
         // CASE 1: Subcategory ON + Time Trial
-        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori', 'Çıkış Saati', 'Saat'];
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Cinsiyet', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori', 'Çıkış Saati', 'Saat'];
         sampleRows = [
-            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23', '10:00:00', '10:00'],
-            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', 'Elite', '10:01:30', '10:01'],
-            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39', '10:03:00', '10:03']
+            [1, 101, 'Ahmet', 'Yılmaz', 'Erkek', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23', '10:00:00', '10:00'],
+            [2, 102, 'Ayşe', 'Demir', 'Kadın', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Kadın', 'Elite', '10:01:30', '10:01'],
+            [3, 103, 'Ali', 'Kaya', 'Erkek', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39', '10:03:00', '10:03']
         ];
         colWidths = [
-            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
             { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
             { wch: 16 }, { wch: 14 }, { wch: 10 }
         ];
     } else if (hasSubcats && !isTT) {
         // CASE 2: Subcategory ON + Normal Race
-        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori'];
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Cinsiyet', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Alt Kategori'];
         sampleRows = [
-            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23'],
-            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', 'Elite'],
-            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39']
+            [1, 101, 'Ahmet', 'Yılmaz', 'Erkek', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', 'U23'],
+            [2, 102, 'Ayşe', 'Demir', 'Kadın', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Kadın', 'Elite'],
+            [3, 103, 'Ali', 'Kaya', 'Erkek', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '35-39']
         ];
         colWidths = [
-            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
             { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
             { wch: 16 }
         ];
     } else if (!hasSubcats && isTT) {
         // CASE 3: Subcategory OFF + Time Trial
-        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Çıkış Saati', 'Saat'];
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Cinsiyet', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori', 'Çıkış Saati', 'Saat'];
         sampleRows = [
-            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', '10:00:00', '10:00'],
-            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek', '10:01:30', '10:01'],
-            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '10:03:00', '10:03']
+            [1, 101, 'Ahmet', 'Yılmaz', 'Erkek', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek', '10:00:00', '10:00'],
+            [2, 102, 'Ayşe', 'Demir', 'Kadın', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Kadın', '10:01:30', '10:01'],
+            [3, 103, 'Ali', 'Kaya', 'Erkek', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek', '10:03:00', '10:03']
         ];
         colWidths = [
-            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
             { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 },
             { wch: 14 }, { wch: 10 }
         ];
     } else {
         // CASE 4: Subcategory OFF + Normal Race
-        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori'];
+        headers = ['Sıra', 'Numara', 'Adı', 'Soyadı', 'Cinsiyet', 'Lisans No', 'Takım', 'Doğum Yılı', 'Chip No', 'Chip Id', 'Kategori'];
         sampleRows = [
-            [1, 101, 'Ahmet', 'Yılmaz', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek'],
-            [2, 102, 'Mehmet', 'Demir', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Erkek'],
-            [3, 103, 'Ali', 'Kaya', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek']
+            [1, 101, 'Ahmet', 'Yılmaz', 'Erkek', 'LIC-1001', 'Örnek Takım', 1995, 'CN-101', 'CHIP-1001', 'Elite Erkek'],
+            [2, 102, 'Ayşe', 'Demir', 'Kadın', 'LIC-1002', 'Örnek Takım', 1992, 'CN-102', 'CHIP-1002', 'Elite Kadın'],
+            [3, 103, 'Ali', 'Kaya', 'Erkek', 'LIC-1003', 'Örnek Takım', 1988, 'CN-103', 'CHIP-1003', 'Master Erkek']
         ];
         colWidths = [
-            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 14 },
+            { wch: 8 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
             { wch: 18 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 }
         ];
     }
@@ -3326,6 +3369,7 @@ function processLapRecord(bibNumber, suppliedRawTime, source = 'manual', penalty
             bib_number: bibNumber,
             first_name: 'Unknown',
             last_name: 'Unknown',
+            gender: null,
             category_id: unknownCat.id,
             license_number: '',
             team: '',
@@ -4001,24 +4045,7 @@ function computeAthleteCurrentState(data) {
         const authStatus = getAthleteAuthoritativeStatus(athlete, data);
         athlete.status = authStatus.status;
 
-        let completedDistance = 0;
-        if (isLapRace) {
-            if (lapsCompleted >= categoryNumLaps && categoryTotalDistance > 0) {
-                completedDistance = categoryTotalDistance;
-            } else if (lapsCompleted > 0) {
-                if (categoryFirstLapDiff && categoryFirstLapDist > 0) {
-                    completedDistance = categoryFirstLapDist + Math.max(0, lapsCompleted - 1) * categoryLapDistance;
-                } else if (categoryLapDistance > 0) {
-                    completedDistance = lapsCompleted * categoryLapDistance;
-                } else if (categoryTotalDistance > 0 && categoryNumLaps > 0) {
-                    completedDistance = lapsCompleted * (categoryTotalDistance / categoryNumLaps);
-                }
-            }
-        } else {
-            if (categoryTotalDistance > 0) {
-                completedDistance = categoryTotalDistance;
-            }
-        }
+        const completedDistance = TimeService.calculateAthleteCompletedDistanceKm(cat, sub, lapsCompleted, isLapRace, cfg);
 
         let avgSpeedKmh = null;
         let avgSpeedStr = '-';
@@ -4026,7 +4053,7 @@ function computeAthleteCurrentState(data) {
 
         const isNonFinisherStatus = ['dnf', 'dns', 'dq', 'otl', 'not_started'].includes(String(athlete.status || '').toLowerCase());
 
-        if (!isNonFinisherStatus && adjustedSeconds && adjustedSeconds > 0 && completedDistance > 0) {
+        if (!isNonFinisherStatus && typeof adjustedSeconds === 'number' && adjustedSeconds > 0 && completedDistance > 0) {
             avgSpeedKmh = TimeService.calculateAverageSpeedKmh(completedDistance, adjustedSeconds);
             if (avgSpeedKmh !== null) {
                 avgSpeedStr = `${avgSpeedKmh.toFixed(2)} km/h`;
@@ -4040,6 +4067,7 @@ function computeAthleteCurrentState(data) {
             first_name: athlete.first_name,
             last_name: athlete.last_name,
             full_name: `${athlete.first_name} ${athlete.last_name}`.trim(),
+            gender: athlete.gender || null,
             license_number: athlete.license_number,
             team: athlete.team,
             birth_year: athlete.birth_year,
@@ -4389,6 +4417,7 @@ app.get('/api/timing/board', requireActiveProject, (req, res) => {
                 bib_number: entry.bib_number,
                 first_name: entry.first_name,
                 last_name: entry.last_name,
+                gender: entry.gender || null,
                 license_number: entry.license_number,
                 team: entry.team,
                 status: entry.status,
@@ -4706,47 +4735,13 @@ function handleResultsExport(req, res) {
     };
 
     const leader = findCategoryLeader(ranked, config);
-    let leaderSpeedStr = '-';
-    if (leader && leader.adjusted_seconds > 0) {
-        if (leader.avg_speed_str && leader.avg_speed_str !== '-' && leader.avg_speed_str !== '—') {
-            leaderSpeedStr = leader.avg_speed_str;
-        } else if (leader.avg_speed && leader.avg_speed !== '-' && leader.avg_speed !== '—') {
-            leaderSpeedStr = String(leader.avg_speed).includes('km/h') ? leader.avg_speed : `${leader.avg_speed} km/h`;
-        } else if (leader.avg_speed_kmh != null && !isNaN(leader.avg_speed_kmh) && Number(leader.avg_speed_kmh) > 0) {
-            leaderSpeedStr = `${Number(leader.avg_speed_kmh).toFixed(2)} km/h`;
-        }
-    }
-
-    let distStr = '-';
-    if (isLapRace) {
-        if (leader && (leader.completed_distance_km > 0 || leader.laps_completed > 0)) {
-            let leaderDist = 0;
-            if (leader.completed_distance_km > 0) {
-                leaderDist = leader.completed_distance_km;
-            } else if (category) {
-                const lapDist = parseFloat(category.lap_distance_km || 0);
-                if (category.first_lap_different && category.first_lap_distance_km) {
-                    leaderDist = parseFloat(category.first_lap_distance_km) + Math.max(0, (leader.laps_completed || 1) - 1) * lapDist;
-                } else {
-                    leaderDist = (leader.laps_completed || 1) * lapDist;
-                }
-            }
-            distStr = formatDistanceKm(leaderDist);
-        } else if (category && (category.total_distance_km || category.distance_km)) {
-            distStr = formatDistanceKm(parseFloat(category.total_distance_km || category.distance_km));
-        } else if (config && (config.total_distance_km || config.race_distance_km)) {
-            distStr = formatDistanceKm(parseFloat(config.total_distance_km || config.race_distance_km));
-        }
-    } else {
-        const d = category ? parseFloat(category.total_distance_km || category.distance_km || 0) : parseFloat(config?.total_distance_km || config?.race_distance_km || 0);
-        distStr = formatDistanceKm(d);
-    }
+    const leaderInfo = TimeService.getLeaderSpeedAndDistance(leader, category, config, isLapRace);
 
     const metadata = {
         date: TimeService.formatDisplayDate(config?.race_date, req.timeZone),
         time: category?.start_time || config?.start_time || '--:--:--',
-        distance: distStr,
-        avg_speed: leaderSpeedStr || '-',
+        distance: leaderInfo.distanceStr,
+        avg_speed: leaderInfo.avgSpeedStr || '-',
         is_lap_race: isLapRace
     };
 
@@ -5784,7 +5779,7 @@ app.post('/api/athletes/swap-identity', requireActiveProject, (req, res) => {
     }
 
     // Swap profile info ONLY (keep timing/laps/status/category unchanged)
-    const tempFields = ['bib_number', 'first_name', 'last_name', 'license_number', 'team', 'birth_year', 'chip_number', 'chip_id', 'notes'];
+    const tempFields = ['bib_number', 'first_name', 'last_name', 'gender', 'license_number', 'team', 'birth_year', 'chip_number', 'chip_id', 'notes'];
     tempFields.forEach(field => {
         const val = a1[field];
         a1[field] = a2[field];

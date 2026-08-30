@@ -332,6 +332,23 @@ export function formatResultForExport(entry, config, category, allCategories = [
     let gapDisplay = '';
     let speedDisplay = '';
 
+    let spdVal = '';
+    if (!isDnf && !isDns && !isNotStarted && !isDq && !isOtl && entry.adjusted_seconds > 0) {
+        if (entry.avg_speed_kmh != null && !isNaN(entry.avg_speed_kmh) && Number(entry.avg_speed_kmh) > 0) {
+            spdVal = `${Number(entry.avg_speed_kmh).toFixed(2)} km/h`;
+        } else if (entry.avg_speed_str && entry.avg_speed_str !== '-' && entry.avg_speed_str !== '—') {
+            spdVal = String(entry.avg_speed_str).includes('km/h') ? entry.avg_speed_str : `${entry.avg_speed_str} km/h`;
+        } else if (entry.avg_speed && entry.avg_speed !== '-' && entry.avg_speed !== '—') {
+            spdVal = String(entry.avg_speed).includes('km/h') ? entry.avg_speed : `${entry.avg_speed} km/h`;
+        } else {
+            const dist = (entry.completed_distance_km && entry.completed_distance_km > 0)
+                ? entry.completed_distance_km
+                : TimeService.calculateAthleteCompletedDistanceKm(cat, null, entry.laps_completed, isLapRace, config);
+            const spd = TimeService.formatAverageSpeed(dist, entry.adjusted_seconds, true);
+            if (spd !== '-') spdVal = spd;
+        }
+    }
+
     if (isOtl) {
         posStr = 'OTL';
         lapDisplay = '';
@@ -361,7 +378,7 @@ export function formatResultForExport(entry, config, category, allCategories = [
         lapDisplay = isLapRace ? String((entry.laps_completed != null && entry.laps_completed > 0) ? entry.laps_completed : '-') : '';
         timeDisplay = '-';
         gapDisplay = missingLapCount === 1 ? '-1 Lap' : `-${missingLapCount} Laps`;
-        speedDisplay = '';
+        speedDisplay = spdVal;
     } else {
         const hasLaps = typeof entry.laps_completed === 'number' && entry.laps_completed > 0;
         const hasTime = (typeof entry.adjusted_seconds === 'number' && entry.adjusted_seconds > 0) || (entry.adjusted_time && entry.adjusted_time !== '-' && entry.adjusted_time !== '');
@@ -379,18 +396,6 @@ export function formatResultForExport(entry, config, category, allCategories = [
             lapDisplay = isLapRace ? String(hasLaps ? entry.laps_completed : (reqLaps || '-')) : '';
             timeDisplay = entry.adjusted_time || '-';
             gapDisplay = entry.gap || '-';
-            let spdVal = '';
-            if (entry.adjusted_seconds > 0) {
-                if (entry.avg_speed_kmh != null && !isNaN(entry.avg_speed_kmh) && Number(entry.avg_speed_kmh) > 0) {
-                    spdVal = `${Number(entry.avg_speed_kmh).toFixed(2)} km/h`;
-                } else if (entry.avg_speed && entry.avg_speed !== '-' && entry.avg_speed !== '—') {
-                    spdVal = String(entry.avg_speed).includes('km/h') ? entry.avg_speed : `${entry.avg_speed} km/h`;
-                } else {
-                    const dist = entry.completed_distance_km || entry.category_total_distance_km || (cat ? (cat.total_distance_km || cat.distance_km) : 0);
-                    const spd = TimeService.formatAverageSpeed(dist, entry.adjusted_seconds, true);
-                    if (spd !== '-') spdVal = spd;
-                }
-            }
             speedDisplay = spdVal;
         }
     }
@@ -539,7 +544,7 @@ export function computeTableLayout(doc, fonts, rawColumns, rows) {
             if (!minBaseline) {
                 if (['no', '_row', 'position', 'pos', 'sira', 'log_no'].includes(k)) minBaseline = 24;
                 else if (['bib', 'bib_number'].includes(k)) minBaseline = 32;
-                else if (['birth_year', 'd_yili', 'laps', 'laps_completed', 'tur', 'lap_number'].includes(k)) minBaseline = 24;
+                else if (['birth_year', 'd_yili', 'laps', 'laps_completed', 'tur', 'lap_number', 'gender', 'cinsiyet'].includes(k)) minBaseline = 24;
                 else if (['chip_number', 'chip_id', 'chip_no'].includes(k)) minBaseline = 34;
                 else if (['start_time', 'saat', 'passage_time', 'athlete_start_time'].includes(k)) minBaseline = 44;
                 else if (['time', 'elapsed_time', 'adjusted_time', 'zaman', 'raw_time', 'corrected_time', 'net_time', 'lap_time', 'total_time'].includes(k)) minBaseline = 48;
@@ -1005,7 +1010,7 @@ export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metad
     const mappedCols = inputCols.map(c => {
         let align = c.align;
         if (!align) {
-            if (['position', 'bib', 'bib_number', '_row', 'no', 'lap_count', 'laps_completed', 'laps', 'birth_year', 'chip_number', 'chip_id', 'lap_number', 'athlete_count', 'finisher_count'].includes(c.key)) {
+            if (['position', 'bib', 'bib_number', '_row', 'no', 'lap_count', 'laps_completed', 'laps', 'birth_year', 'gender', 'cinsiyet', 'chip_number', 'chip_id', 'lap_number', 'athlete_count', 'finisher_count'].includes(c.key)) {
                 align = 'center';
             } else if (['elapsed_time', 'adjusted_time', 'time', 'gap', 'last_lap_time', 'split_time'].includes(c.key)) {
                 align = 'right';
@@ -1017,7 +1022,7 @@ export function generateDynamicPDF(res, { reportTitle, raceName, subtitle, metad
         if (!minWidth) {
             if (['no', '_row', 'position'].includes(c.key)) minWidth = 24;
             else if (['bib', 'bib_number'].includes(c.key)) minWidth = 34;
-            else if (['birth_year', 'laps', 'laps_completed'].includes(c.key)) minWidth = 30;
+            else if (['birth_year', 'gender', 'cinsiyet', 'laps', 'laps_completed'].includes(c.key)) minWidth = 30;
             else if (['chip_number', 'chip_id'].includes(c.key)) minWidth = 38;
             else if (['start_time', 'time', 'elapsed_time', 'adjusted_time'].includes(c.key)) minWidth = 48;
             else if (['first_name', 'last_name', 'license', 'license_number'].includes(c.key)) minWidth = 55;
@@ -1159,55 +1164,13 @@ export function generateResultsPDF(res, data, config, categoryName, rankedEntrie
     const isLapRace = config?.is_lap_race !== false;
 
     const leader = rankedEntries.find(e => (!e.status || e.status === 'finished' || !['dnf', 'dns', 'dq', 'otl', 'not_started'].includes(String(e.status).toLowerCase())) && e.adjusted_seconds > 0);
-    let leaderSpeedStr = '-';
-    if (leader && leader.adjusted_seconds > 0) {
-        if (leader.avg_speed_str && leader.avg_speed_str !== '-' && leader.avg_speed_str !== '—') {
-            leaderSpeedStr = leader.avg_speed_str;
-        } else if (leader.avg_speed && leader.avg_speed !== '-' && leader.avg_speed !== '—') {
-            leaderSpeedStr = String(leader.avg_speed).includes('km/h') ? leader.avg_speed : `${leader.avg_speed} km/h`;
-        } else if (leader.avg_speed_kmh != null && !isNaN(leader.avg_speed_kmh) && Number(leader.avg_speed_kmh) > 0) {
-            leaderSpeedStr = `${Number(leader.avg_speed_kmh).toFixed(2)} km/h`;
-        }
-    }
-
-    const formatDistanceKm = (distKm) => {
-        if (distKm == null || isNaN(distKm) || distKm <= 0) return '-';
-        const num = Number(distKm);
-        if (Number.isInteger(num)) return `${num} km`;
-        const fixed = num.toFixed(2);
-        return `${fixed.replace(/\.?0+$/, '')} km`;
-    };
-
-    let distStr = '-';
-    if (isLapRace) {
-        if (leader && (leader.completed_distance_km > 0 || leader.laps_completed > 0)) {
-            let leaderDist = 0;
-            if (leader.completed_distance_km > 0) {
-                leaderDist = leader.completed_distance_km;
-            } else if (category) {
-                const lapDist = parseFloat(category.lap_distance_km || 0);
-                if (category.first_lap_different && category.first_lap_distance_km) {
-                    leaderDist = parseFloat(category.first_lap_distance_km) + Math.max(0, (leader.laps_completed || 1) - 1) * lapDist;
-                } else {
-                    leaderDist = (leader.laps_completed || 1) * lapDist;
-                }
-            }
-            distStr = formatDistanceKm(leaderDist);
-        } else if (category && (category.total_distance_km || category.distance_km)) {
-            distStr = formatDistanceKm(parseFloat(category.total_distance_km || category.distance_km));
-        } else if (config && (config.total_distance_km || config.race_distance_km)) {
-            distStr = formatDistanceKm(parseFloat(config.total_distance_km || config.race_distance_km));
-        }
-    } else {
-        const d = category ? parseFloat(category.total_distance_km || category.distance_km || 0) : parseFloat(config?.total_distance_km || config?.race_distance_km || 0);
-        distStr = formatDistanceKm(d);
-    }
+    const leaderInfo = TimeService.getLeaderSpeedAndDistance(leader, category, config, isLapRace);
 
     const metadata = {
         date: TimeService.formatDisplayDate(config?.race_date, timeZone),
         time: category?.start_time || config?.start_time || '--:--:--',
-        distance: distStr,
-        avg_speed: leaderSpeedStr || '-',
+        distance: leaderInfo.distanceStr,
+        avg_speed: leaderInfo.avgSpeedStr || '-',
         is_lap_race: isLapRace
     };
 
@@ -1461,7 +1424,7 @@ export function generateDynamicExcel(res, { reportTitle, raceName, subtitle, met
         if (['pos', 'position', 'sira', '_row', 'no', 'log_no'].includes(k)) minW = 8;
         else if (['bib', 'bib_number', 'no'].includes(k)) minW = 10;
         else if (['tur', 'laps', 'laps_completed', 'lap_count', 'lap_number'].includes(k)) minW = 8;
-        else if (['birth_year', 'd_yili'].includes(k)) minW = 8;
+        else if (['birth_year', 'd_yili', 'gender', 'cinsiyet'].includes(k)) minW = 8;
         else if (['zaman', 'time', 'adjusted_time', 'elapsed_time', 'start_time', 'passage_time', 'athlete_start_time', 'raw_time', 'corrected_time', 'net_time', 'lap_time', 'total_time'].includes(k)) minW = 14;
         else if (['fark', 'gap'].includes(k)) minW = 14;
         else if (['ort_hiz', 'avg_speed', 'speed'].includes(k)) minW = 12;

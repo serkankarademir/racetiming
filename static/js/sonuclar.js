@@ -667,6 +667,9 @@ function renderOverallTable(data) {
                     case 'last_name':
                         val = escapeHtml(r.last_name || '-');
                         break;
+                    case 'gender':
+                        val = escapeHtml(r.gender || '-');
+                        break;
                     case 'license_number':
                         val = escapeHtml(r.license_number || '-');
                         break;
@@ -797,6 +800,9 @@ function renderSingleCategoryTable(categoryName, rawRows, counts) {
                         break;
                     case 'last_name':
                         val = escapeHtml(r.last_name || '-');
+                        break;
+                    case 'gender':
+                        val = escapeHtml(r.gender || '-');
                         break;
                     case 'license_number':
                         val = escapeHtml(r.license_number || '-');

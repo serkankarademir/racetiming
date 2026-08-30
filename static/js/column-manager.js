@@ -7,6 +7,7 @@ const ColumnManager = (function () {
         { key: 'bib_number', label: 'Numara', width: 75, visible: true },
         { key: 'first_name', label: 'Ad', width: 120, visible: true },
         { key: 'last_name', label: 'Soyad', width: 120, visible: true },
+        { key: 'gender', label: 'Cinsiyet', width: 90, visible: false },
         { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
         { key: 'team', label: 'Takım', width: 130, visible: true },
         { key: 'category_name', label: 'Kategori', width: 120, visible: false },
@@ -26,6 +27,7 @@ const ColumnManager = (function () {
         { key: 'bib_number', label: 'Numara', width: 75, visible: true },
         { key: 'first_name', label: 'Ad', width: 120, visible: true },
         { key: 'last_name', label: 'Soyad', width: 120, visible: true },
+        { key: 'gender', label: 'Cinsiyet', width: 90, visible: false },
         { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
         { key: 'team', label: 'Takım', width: 130, visible: true },
         { key: 'category_name', label: 'Kategori', width: 120, visible: false },
@@ -47,6 +49,7 @@ const ColumnManager = (function () {
             { key: 'bib_number', label: 'Numara', width: 70, visible: true },
             { key: 'first_name', label: 'Ad', width: 130, visible: true },
             { key: 'last_name', label: 'Soyad', width: 130, visible: true },
+            { key: 'gender', label: 'Cinsiyet', width: 90, visible: false },
             { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
             { key: 'team', label: 'Takım', width: 130, visible: true },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90, visible: true },
@@ -76,6 +79,7 @@ const ColumnManager = (function () {
             { key: 'bib_number', label: 'Numara', width: 70, visible: true },
             { key: 'first_name', label: 'Ad', width: 120, visible: true },
             { key: 'last_name', label: 'Soyad', width: 120, visible: true },
+            { key: 'gender', label: 'Cinsiyet', width: 90, visible: false },
             { key: 'license_number', label: 'Lisans No', width: 110, visible: true },
             { key: 'team', label: 'Takım', width: 130, visible: true },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90, visible: true },
@@ -209,6 +213,13 @@ const ColumnManager = (function () {
                                 return;
                             }
                         }
+                        if (defCol.key === 'gender') {
+                            const lnIdx = merged.findIndex(c => c.key === 'last_name');
+                            if (lnIdx !== -1) {
+                                merged.splice(lnIdx + 1, 0, { ...defCol });
+                                return;
+                            }
+                        }
                         merged.push({ ...defCol });
                     });
 
@@ -217,6 +228,23 @@ const ColumnManager = (function () {
             }
         } catch (e) {
             console.error('Error loading column layout:', e);
+        }
+
+        // Ensure gender is present in layout if missing for race, results, athletes
+        const genderColIdx = result.findIndex(col => col.key === 'gender');
+        if (genderColIdx === -1 && ['race', 'results', 'athletes'].includes(pageKey)) {
+            const lnIdx = result.findIndex(col => col.key === 'last_name');
+            const genderColDef = {
+                key: 'gender',
+                label: 'Cinsiyet',
+                width: 90,
+                visible: false
+            };
+            if (lnIdx !== -1) {
+                result.splice(lnIdx + 1, 0, genderColDef);
+            } else {
+                result.push(genderColDef);
+            }
         }
 
         // Ensure subcategory_name is present in layout if missing
@@ -555,7 +583,7 @@ const ColumnManager = (function () {
             'raw_time',
             'corrected_time', 'passage_time',
             'status',
-            'birth_year', 'athlete_start_time', 'chip_number', 'chip_id'
+            'birth_year', 'athlete_start_time', 'chip_number', 'chip_id', 'gender'
         ];
         return centeredKeys.includes(key) ? 'col-center' : 'col-left';
     }

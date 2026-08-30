@@ -700,4 +700,127 @@ export class TimeService {
         if (kmh === null) return '-';
         return withUnit ? `${kmh.toFixed(2)} km/h` : kmh.toFixed(2);
     }
+
+    /**
+     * Authoritative distance formatter for display and reports (e.g., "30 km", "13.5 km", "-").
+     */
+    static formatDistanceKm(distKm) {
+        if (distKm == null || isNaN(distKm) || distKm <= 0) return '-';
+        const num = Number(distKm);
+        if (Number.isInteger(num)) return `${num} km`;
+        const fixed = num.toFixed(2);
+        return `${fixed.replace(/\.?0+$/, '')} km`;
+    }
+
+    /**
+     * Authoritative athlete completed distance calculation in kilometers.
+     * Handles:
+     * 1. Lap-based races:
+     *    - Actual completed laps only (incomplete-lap athletes use only completed laps)
+     *    - First lap different (first_lap_distance_km + (laps - 1) * lap_distance_km)
+     *    - Standard lap distance (laps * lap_distance_km)
+     *    - Total distance / num_laps fallback
+     * 2. Non-lap / Single-pass races:
+     *    - Configured total distance (subcategory -> category -> config)
+     * 3. Subcategory overrides with category/config fallbacks
+     */
+    static calculateAthleteCompletedDistanceKm(category, subcategory, lapsCompleted, isLapRace, config = null) {
+        const cat = category || {};
+        const sub = subcategory || null;
+
+        const getProp = (prop) => {
+            if (sub && sub[prop] !== undefined && sub[prop] !== null && sub[prop] !== '') return sub[prop];
+            if (cat && cat[prop] !== undefined && cat[prop] !== null && cat[prop] !== '') return cat[prop];
+            return null;
+        };
+
+        const isLap = isLapRace !== false;
+
+        let totalDist = 0;
+        if (sub && sub.total_distance_km !== undefined && sub.total_distance_km !== null && parseFloat(sub.total_distance_km) > 0) {
+            totalDist = parseFloat(sub.total_distance_km);
+        } else if (sub && sub.distance_km !== undefined && sub.distance_km !== null && parseFloat(sub.distance_km) > 0) {
+            totalDist = parseFloat(sub.distance_km);
+        } else if (cat && cat.total_distance_km !== undefined && cat.total_distance_km !== null && parseFloat(cat.total_distance_km) > 0) {
+            totalDist = parseFloat(cat.total_distance_km);
+        } else if (cat && cat.distance_km !== undefined && cat.distance_km !== null && parseFloat(cat.distance_km) > 0) {
+            totalDist = parseFloat(cat.distance_km);
+        } else if (config && config.total_distance_km !== undefined && config.total_distance_km !== null && parseFloat(config.total_distance_km) > 0) {
+            totalDist = parseFloat(config.total_distance_km);
+        } else if (config && config.race_distance_km !== undefined && config.race_distance_km !== null && parseFloat(config.race_distance_km) > 0) {
+            totalDist = parseFloat(config.race_distance_km);
+        } else if (config && config.distance !== undefined && config.distance !== null && parseFloat(config.distance) > 0) {
+            totalDist = parseFloat(config.distance);
+        }
+
+        if (!isLap) {
+            // Single-pass / non-lap race: use configured total distance
+            return totalDist > 0 ? parseFloat(totalDist.toFixed(2)) : 0;
+        }
+
+        // Lap-based race:
+        const laps = typeof lapsCompleted === 'number' ? lapsCompleted : (parseInt(lapsCompleted, 10) || 0);
+        if (laps <= 0) return 0;
+
+        const firstLapDiff = Boolean(getProp('first_lap_different'));
+        const firstLapDist = parseFloat(getProp('first_lap_distance_km') || 0);
+        const lapDist = parseFloat(getProp('lap_distance_km') || 0);
+        const numLaps = parseInt(getProp('number_of_laps') || getProp('laps') || 1, 10) || 1;
+
+        if (firstLapDiff && firstLapDist > 0) {
+            const normalLapDist = lapDist > 0 ? lapDist : (totalDist > firstLapDist && numLaps > 1 ? (totalDist - firstLapDist) / (numLaps - 1) : 0);
+            const dist = firstLapDist + Math.max(0, laps - 1) * normalLapDist;
+            return parseFloat(dist.toFixed(2));
+        }
+
+        if (lapDist > 0) {
+            const dist = laps * lapDist;
+            return parseFloat(dist.toFixed(2));
+        }
+
+        if (totalDist > 0 && numLaps > 0) {
+            const dist = laps * (totalDist / numLaps);
+            return parseFloat(dist.toFixed(2));
+        }
+
+        return 0;
+    }
+
+    /**
+     * Authoritative calculation for category/leader distance and average speed (for report headers and results metadata).
+     */
+    static getLeaderSpeedAndDistance(leader, category, config, isLapRace) {
+        let leaderDist = 0;
+        if (leader && (leader.completed_distance_km > 0 || (leader.laps_completed && leader.laps_completed > 0))) {
+            if (leader.completed_distance_km > 0) {
+                leaderDist = leader.completed_distance_km;
+            } else {
+                leaderDist = this.calculateAthleteCompletedDistanceKm(category, null, leader.laps_completed, isLapRace, config);
+            }
+        } else {
+            leaderDist = this.calculateAthleteCompletedDistanceKm(category, null, category?.number_of_laps || category?.laps || 1, isLapRace, config);
+        }
+
+        let leaderSpeedStr = '-';
+        let leaderSpeedKmh = null;
+
+        if (leader && leader.adjusted_seconds > 0 && leaderDist > 0) {
+            leaderSpeedKmh = this.calculateAverageSpeedKmh(leaderDist, leader.adjusted_seconds);
+            if (leaderSpeedKmh !== null) {
+                leaderSpeedStr = `${leaderSpeedKmh.toFixed(2)} km/h`;
+            }
+        } else if (leader && leader.avg_speed_kmh != null && !isNaN(leader.avg_speed_kmh) && Number(leader.avg_speed_kmh) > 0) {
+            leaderSpeedKmh = Number(leader.avg_speed_kmh);
+            leaderSpeedStr = `${leaderSpeedKmh.toFixed(2)} km/h`;
+        } else if (leader && leader.avg_speed_str && leader.avg_speed_str !== '-' && leader.avg_speed_str !== '—') {
+            leaderSpeedStr = leader.avg_speed_str;
+        }
+
+        return {
+            distanceKm: leaderDist,
+            distanceStr: this.formatDistanceKm(leaderDist),
+            avgSpeedKmh: leaderSpeedKmh,
+            avgSpeedStr: leaderSpeedStr
+        };
+    }
 }

@@ -324,6 +324,7 @@ function setupTable() {
             { key: 'bib_number', label: 'Numara', width: 70 },
             { key: 'first_name', label: 'Ad', width: 130 },
             { key: 'last_name', label: 'Soyad', width: 130 },
+            { key: 'gender', label: 'Cinsiyet', width: 90, render: (row) => row.gender || '-' },
             { key: 'license_number', label: 'Lisans No', width: 110 },
             { key: 'team', label: 'Takım', width: 130 },
             { key: 'birth_year', label: 'Doğum Yılı', width: 90 },
@@ -840,6 +841,7 @@ function startEdit(athlete) {
     document.getElementById('bib_number').value = formInputValue(athlete.bib_number);
     document.getElementById('first_name').value = formInputValue(athlete.first_name);
     document.getElementById('last_name').value = formInputValue(athlete.last_name);
+    document.getElementById('gender').value = formInputValue(athlete.gender);
     document.getElementById('license_number').value = formInputValue(athlete.license_number);
     document.getElementById('team').value = formInputValue(athlete.team);
     document.getElementById('birth_year').value = formInputValue(athlete.birth_year);
@@ -877,6 +879,7 @@ document.getElementById('kayit-form')?.addEventListener('submit', async (e) => {
         bib_number: document.getElementById('bib_number')?.value,
         first_name: cleanPayloadField(document.getElementById('first_name')?.value),
         last_name: cleanPayloadField(document.getElementById('last_name')?.value),
+        gender: cleanPayloadField(document.getElementById('gender')?.value),
         license_number: cleanPayloadField(document.getElementById('license_number')?.value),
         team: cleanPayloadField(document.getElementById('team')?.value),
         birth_year: cleanPayloadField(document.getElementById('birth_year')?.value),

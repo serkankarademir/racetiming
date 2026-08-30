@@ -1113,6 +1113,9 @@ function renderCategoryTable(category, groups) {
                 case 'last_name':
                     val = e.last_name || '-';
                     break;
+                case 'gender':
+                    val = e.gender || '-';
+                    break;
                 case 'license_number':
                     val = e.license_number || '-';
                     break;
