@@ -1,4 +1,4 @@
-# Yarış Projesi - Race Management System
+# Yarış Takip - Race Management System
 
 A desktop and web race timing and results application built with Node.js, Express, EJS, Electron, and EJS/JS frontends. Each race is an independent **project** with its own configuration and data stored on disk.
 
