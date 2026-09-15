@@ -1,6 +1,8 @@
 {
   "name": "yarisprojesi",
   "version": "1.0.0",
+  "description": "Bisiklet Yarışları Zamanlama ve Klasman Yönetim Sistemi",
+  "author": "Serkan KARADEMİR",
   "type": "module",
   "main": "electron-main.js",
   "scripts": {
@@ -9,27 +11,72 @@
     "lint": "node -c server.js electron-main.js timeService.js umutService.js pdfExport.js database.js",
     "start": "node server.js",
     "electron": "electron .",
-    "dist": "electron-builder --win",
-    "dist:dir": "electron-builder --win --dir"
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win --x64",
+    "dist:mac": "electron-builder --mac --x64",
+    "dist:mac:arm64": "electron-builder --mac --arm64",
+    "dist:mac:all": "electron-builder --mac",
+    "dist:dir": "electron-builder --dir"
   },
   "build": {
-    "appId": "com.yarisprojesi.app",
-    "productName": "YarisProjesi",
+    "appId": "com.serkankarademir.yaristakip",
+    "productName": "Yarış Takip",
+    "copyright": "Copyright © 2026 Serkan KARADEMİR",
     "directories": {
-      "output": "dist-win"
+      "output": "dist",
+      "buildResources": "build"
     },
+    "asar": false,
     "win": {
       "target": [
-        "nsis",
-        "portable"
-      ]
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Yaris-Takip-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Yarış Projesi"
+      "shortcutName": "Yarış Takip",
+      "uninstallDisplayName": "Yarış Takip",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.sports",
+      "icon": "build/icon.icns",
+      "artifactName": "Yaris-Takip-${version}-${arch}.${ext}",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "Yarış Takip ${version}",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
     "files": [
       "server.js",
@@ -42,8 +89,8 @@
       "fonts/**/*",
       "views/**/*",
       "static/**/*",
-      "projects/**/*",
-      "instance/**/*"
+      "instance/yaris.db",
+      "projects/**/*"
     ]
   },
   "dependencies": {

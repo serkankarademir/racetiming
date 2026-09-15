@@ -84,11 +84,35 @@ npm test
 
 ### Packaging & Distribution
 
-To package the application for desktop distribution:
+To package the application for desktop distribution locally:
 
 ```bash
+# Package for Windows (.exe NSIS installer)
+npm run dist:win
+
+# Package for macOS (.dmg installer)
+npm run dist:mac
+
+# Package both or auto-detect host platform
 npm run dist
 ```
+
+Generated packages will be output to the `dist/` directory:
+- Windows: `dist/Yaris-Takip-Setup-1.0.0.exe`
+- macOS: `dist/Yaris-Takip-1.0.0-x64.dmg` and `dist/Yaris-Takip-1.0.0-arm64.dmg`
+
+### Automated Builds with GitHub Actions
+
+The repository includes GitHub Actions workflows under `.github/workflows/`:
+
+- **`.github/workflows/build-windows.yml`**: Builds the Windows x64 NSIS installer on `windows-latest` and uploads the `Yaris-Takip-Windows` artifact.
+- **`.github/workflows/build-macos.yml`**: Builds the macOS DMG installer on `macos-latest` and uploads the `Yaris-Takip-macOS` artifact.
+- **`.github/workflows/release.yml`**: Unified release workflow triggered on version tags (`v*.*.*`) or manual dispatch to build both installers and draft a GitHub Release.
+
+Workflows trigger automatically on:
+- Manual execution via **GitHub → Actions → Run workflow** (`workflow_dispatch`)
+- Pushes to `main` or `master` branches
+- Version tags (`v*`)
 
 ## Key Features & Security Architecture
 

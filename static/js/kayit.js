@@ -1079,77 +1079,15 @@ document.getElementById('btnCreateMissingCategories')?.addEventListener('click',
     }
 });
 
-document.getElementById('btn-import')?.addEventListener('click', async () => {
-    const messageEl = document.getElementById('import-message');
-    if (messageEl) messageEl.style.display = 'block';
+// Expose athlete/category reload helpers for the Excel import module
+window.KayitModule = {
+    loadCategories,
+    fetchAllAthletes
+};
 
-    if (!fileInput || !fileInput.files || !fileInput.files.length) {
-        if (messageEl) {
-            messageEl.style.color = '#dc2626';
-            messageEl.textContent = 'Önce bir .xlsx dosyası seçin.';
-        }
-        return;
-    }
-
-    const file = fileInput.files[0];
-    const formData = new FormData();
-    formData.append('file', file);
-
-    const importBtn = document.getElementById('btn-import');
-    if (importBtn) {
-        importBtn.disabled = true;
-        importBtn.textContent = 'İşleniyor...';
-    }
-
-    try {
-        const res = await fetch('/api/athletes/import-xlsx', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'İçe aktarma başarısız oldu');
-
-        const hasMissingCats = Array.isArray(data.missingCategories) && data.missingCategories.length > 0;
-        const hasMissingSubs = Array.isArray(data.missingSubcategories) && data.missingSubcategories.length > 0;
-
-        if (data.requiresCategoryCreation && (hasMissingCats || hasMissingSubs)) {
-            if (messageEl) messageEl.style.display = 'none';
-            openMissingCategoriesModal(data.missingCategories || [], data.missingSubcategories || [], file);
-        } else {
-            if (messageEl) {
-                messageEl.style.color = (data.errors && data.errors.length) ? '#ea580c' : '#16a34a';
-                let summaryText = 'İçe aktarma tamamlandı.';
-                if (data.imported !== undefined && data.imported > 0) {
-                    summaryText += ` ${data.imported} sporcu eklendi.`;
-                }
-                if (data.updated !== undefined && data.updated > 0) {
-                    summaryText += ` ${data.updated} sporcu güncellendi.`;
-                }
-                if (data.createdCategories && data.createdCategories.length > 0) {
-                    summaryText += ` ${data.createdCategories.length} yeni kategori oluşturuldu: ${data.createdCategories.map(c => `"${c}"`).join(', ')}.`;
-                }
-                if (data.createdSubcategories && data.createdSubcategories.length > 0) {
-                    summaryText += ` ${data.createdSubcategories.length} yeni alt kategori oluşturuldu.`;
-                }
-                if (data.errors && data.errors.length > 0) {
-                    summaryText += ` (${data.errors.length} uyarı: ${data.errors.join('; ')})`;
-                }
-                messageEl.textContent = summaryText;
-            }
-            await loadCategories();
-            await fetchAllAthletes();
-            if (window.ApplicationState) await window.ApplicationState.refresh();
-
-            if (fileInput) fileInput.value = '';
-            if (fileTriggerBtn) fileTriggerBtn.textContent = 'Gözat';
-        }
-    } catch (err) {
-        if (messageEl) {
-            messageEl.style.color = '#dc2626';
-            messageEl.textContent = err.message;
-        }
-    } finally {
-        if (importBtn) {
-            importBtn.disabled = false;
-            importBtn.textContent = 'İçe Aktar';
-        }
+document.getElementById('btn-import')?.addEventListener('click', () => {
+    if (typeof window.openExcelImportModal === 'function') {
+        window.openExcelImportModal();
     }
 });
 

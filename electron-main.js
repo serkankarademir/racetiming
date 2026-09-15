@@ -15,6 +15,26 @@ let isQuitting = false;
 const PORT = Number(process.env.PORT) || 3000;
 const SERVER_URL = `http://127.0.0.1:${PORT}`;
 
+// Setup writable user data paths for packaged desktop execution
+const isPackaged = app.isPackaged;
+const userDataDir = isPackaged ? app.getPath('userData') : __dirname;
+const instanceDir = path.join(userDataDir, 'instance');
+const projectsDir = path.join(userDataDir, 'projects');
+const dbPath = path.join(instanceDir, 'yaris.db');
+
+try {
+    if (!fs.existsSync(instanceDir)) fs.mkdirSync(instanceDir, { recursive: true });
+    if (!fs.existsSync(projectsDir)) fs.mkdirSync(projectsDir, { recursive: true });
+    if (isPackaged && !fs.existsSync(dbPath)) {
+        const seedDb = path.join(__dirname, 'instance', 'yaris.db');
+        if (fs.existsSync(seedDb)) {
+            fs.copyFileSync(seedDb, dbPath);
+        }
+    }
+} catch (err) {
+    console.error('Directory initialization error:', err);
+}
+
 // Enforce single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -51,7 +71,13 @@ function stopServer() {
 
 function startServer() {
     return new Promise((resolve, reject) => {
-        const serverScript = path.join(__dirname, 'server.js');
+        let serverScript = path.join(__dirname, 'server.js');
+        if (!fs.existsSync(serverScript) && serverScript.includes('app.asar')) {
+            const unpackedScript = serverScript.replace('app.asar', 'app.asar.unpacked');
+            if (fs.existsSync(unpackedScript)) {
+                serverScript = unpackedScript;
+            }
+        }
 
         if (!fs.existsSync(serverScript)) {
             return reject(new Error(`Server script not found at: ${serverScript}`));
@@ -60,13 +86,20 @@ function startServer() {
         let isResolved = false;
         let exitError = null;
 
+        const childEnv = {
+            ...process.env,
+            PORT: String(PORT),
+            HOST: '127.0.0.1',
+            NODE_ENV: 'production',
+            ELECTRON_RUN_AS_NODE: '1',
+            YARIS_USER_DATA_DIR: userDataDir,
+            YARIS_INSTANCE_DIR: instanceDir,
+            YARIS_PROJECTS_DIR: projectsDir,
+            YARIS_DB_PATH: dbPath
+        };
+
         serverProcess = fork(serverScript, [], {
-            env: {
-                ...process.env,
-                PORT: String(PORT),
-                HOST: '127.0.0.1',
-                NODE_ENV: 'production'
-            },
+            env: childEnv,
             stdio: ['ignore', 'inherit', 'inherit', 'ipc']
         });
 
@@ -122,13 +155,19 @@ function startServer() {
 }
 
 async function createWindow() {
-    const iconPath = path.join(__dirname, 'static', 'favicon.ico');
+    let iconPath = path.join(__dirname, 'build', 'icon.ico');
+    if (!fs.existsSync(iconPath)) {
+        iconPath = path.join(__dirname, 'build', 'icon.png');
+    }
+    if (!fs.existsSync(iconPath)) {
+        iconPath = path.join(__dirname, 'static', 'favicon.ico');
+    }
     const windowConfig = {
         width: 1366,
         height: 800,
         minWidth: 1024,
         minHeight: 600,
-        title: 'Yarış Projesi - Bisiklet Zamanlama & Klasman',
+        title: 'Yarış Takip - Bisiklet Zamanlama & Klasman',
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true
@@ -181,9 +220,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
     isQuitting = true;
     stopServer();
-    if (process.platform !== 'darwin') {
-        app.quit();
-    }
+    app.quit();
 });
 
 app.on('before-quit', () => {

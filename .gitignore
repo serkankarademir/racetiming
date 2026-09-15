@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Electron / Distribution builds
+dist/
+dist-win/
+dist-mac/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS specific files
+.DS_Store
+Thumbs.db
+
+# Database temporary journal and WAL files
+instance/*.db-journal
+instance/*.db-wal
+instance/*.db-shm
+instance/temp_*

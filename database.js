@@ -9,8 +9,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Centralized paths
-const INSTANCE_DIR = path.join(__dirname, 'instance');
-const PROJECTS_DIR = path.join(__dirname, 'projects');
+const INSTANCE_DIR = process.env.YARIS_INSTANCE_DIR || path.join(__dirname, 'instance');
+const PROJECTS_DIR = process.env.YARIS_PROJECTS_DIR || path.join(__dirname, 'projects');
 
 if (!fs.existsSync(INSTANCE_DIR)) fs.mkdirSync(INSTANCE_DIR, { recursive: true });
 if (!fs.existsSync(PROJECTS_DIR)) fs.mkdirSync(PROJECTS_DIR, { recursive: true });
@@ -230,6 +230,17 @@ export function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_laps_race ON laps(race_id);
         CREATE INDEX IF NOT EXISTS idx_laps_athlete ON laps(athlete_id);
         CREATE INDEX IF NOT EXISTS idx_laps_race_athlete ON laps(race_id, athlete_id, lap_number);
+    `);
+
+    // 9. Excel Mapping Profiles table for saved athlete import mappings
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS excel_mapping_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            mapping_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
     `);
 
     // 9. Schema version tracking & migrations for existing databases
@@ -782,7 +793,27 @@ export function saveRaceData(raceName, data) {
         `);
 
         if (Array.isArray(data.categories)) {
+            let maxCatId = 0;
+            const assignedIds = new Set();
+            data.categories.forEach(c => {
+                const cid = Number(c.id);
+                if (!isNaN(cid) && cid > maxCatId) maxCatId = cid;
+                if (Array.isArray(c.subcategories)) {
+                    c.subcategories.forEach(s => {
+                        const sid = Number(s.id);
+                        if (!isNaN(sid) && sid > maxCatId) maxCatId = sid;
+                    });
+                }
+            });
+
             data.categories.forEach((cat, idx) => {
+                let catId = Number(cat.id);
+                if (!catId || assignedIds.has(catId)) {
+                    catId = ++maxCatId;
+                    cat.id = catId;
+                }
+                assignedIds.add(catId);
+
                 const numLaps = cat.number_of_laps != null ? Number(cat.number_of_laps) : (cat.laps != null ? Number(cat.laps) : null);
                 const lapsVal = cat.laps != null ? Number(cat.laps) : numLaps;
                 const lapDist = cat.lap_distance_km != null ? Number(cat.lap_distance_km) : null;
@@ -792,7 +823,7 @@ export function saveRaceData(raceName, data) {
                 const sortOrder = cat.sort_order != null ? Number(cat.sort_order) : idx;
 
                 insCat.run(
-                    cat.id,
+                    catId,
                     raceId,
                     cat.name || 'Genel',
                     null,
@@ -816,6 +847,21 @@ export function saveRaceData(raceName, data) {
 
                 if (Array.isArray(cat.subcategories)) {
                     cat.subcategories.forEach((sub, sIdx) => {
+                        let subId = Number(sub.id);
+                        if (!subId || assignedIds.has(subId)) {
+                            const oldSubId = sub.id;
+                            subId = ++maxCatId;
+                            sub.id = subId;
+                            if (Array.isArray(data.athletes)) {
+                                data.athletes.forEach(a => {
+                                    if (a.subcategory_id === oldSubId) {
+                                        a.subcategory_id = subId;
+                                    }
+                                });
+                            }
+                        }
+                        assignedIds.add(subId);
+
                         const subNumLaps = sub.number_of_laps != null ? Number(sub.number_of_laps) : (sub.laps != null ? Number(sub.laps) : null);
                         const subLapsVal = sub.laps != null ? Number(sub.laps) : subNumLaps;
                         const subLapDist = sub.lap_distance_km != null ? Number(sub.lap_distance_km) : null;
@@ -825,10 +871,10 @@ export function saveRaceData(raceName, data) {
                         const subSortOrder = sub.sort_order != null ? Number(sub.sort_order) : sIdx;
 
                         insCat.run(
-                            sub.id,
+                            subId,
                             raceId,
                             sub.name || 'Alt Kategori',
-                            cat.id,
+                            catId,
                             sub.color || null,
                             sub.notes || '',
                             subLapsVal,
@@ -1131,3 +1177,68 @@ export function migrateExistingProjectsIfNeeded() {
         } catch (e) {}
     }
 }
+
+/**
+ * Excel Mapping Profiles CRUD
+ */
+function ensureMappingProfilesTable(db) {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS excel_mapping_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            mapping_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+    `);
+}
+
+export function listMappingProfiles() {
+    const db = getDb();
+    ensureMappingProfilesTable(db);
+    try {
+        const rows = db.prepare('SELECT id, name, mapping_json, created_at, updated_at FROM excel_mapping_profiles ORDER BY name ASC;').all();
+        return rows.map(r => {
+            let mapping = {};
+            try { mapping = JSON.parse(r.mapping_json || '{}'); } catch (e) {}
+            return {
+                id: r.id,
+                name: r.name,
+                mapping,
+                created_at: r.created_at,
+                updated_at: r.updated_at
+            };
+        });
+    } catch (e) {
+        console.error('[Database] Error listing mapping profiles:', e);
+        return [];
+    }
+}
+
+export function saveMappingProfile(name, mapping) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
+        throw new Error('Geçersiz profil adı');
+    }
+    const cleanName = name.trim();
+    const mappingJson = JSON.stringify(mapping || {});
+    const now = new Date().toISOString();
+    const db = getDb();
+    ensureMappingProfilesTable(db);
+    const existing = db.prepare('SELECT id FROM excel_mapping_profiles WHERE name = ?;').get(cleanName);
+    if (existing) {
+        db.prepare('UPDATE excel_mapping_profiles SET mapping_json = ?, updated_at = ? WHERE id = ?;').run(mappingJson, now, existing.id);
+        return { id: existing.id, name: cleanName, mapping, updated: true };
+    } else {
+        const res = db.prepare('INSERT INTO excel_mapping_profiles (name, mapping_json, created_at, updated_at) VALUES (?, ?, ?, ?);').run(cleanName, mappingJson, now, now);
+        return { id: Number(res.lastInsertRowid), name: cleanName, mapping, created: true };
+    }
+}
+
+export function deleteMappingProfile(name) {
+    if (!name) return { success: false };
+    const db = getDb();
+    ensureMappingProfilesTable(db);
+    db.prepare('DELETE FROM excel_mapping_profiles WHERE name = ?;').run(String(name).trim());
+    return { success: true };
+}
+

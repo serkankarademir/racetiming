@@ -73,7 +73,10 @@ import {
     checkDatabaseIntegrity,
     backupDatabase as backupSqliteDatabase,
     restoreDatabase as restoreSqliteDatabase,
-    getDatabasePath
+    getDatabasePath,
+    listMappingProfiles,
+    saveMappingProfile,
+    deleteMappingProfile
 } from './database.js';
 
 // Initialize SQLite Database and run auto-migrations
@@ -86,8 +89,8 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 const app = express();
 app.disable('x-powered-by');
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST || '0.0.0.0';
+const PORT = 3000;
+const HOST = '0.0.0.0';
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
@@ -124,8 +127,8 @@ function atomicWriteJsonSync(filePath, data) {
 }
 
 // --- Directories & Persistent State Setup ---
-const PROJECTS_DIR = path.join(__dirname, 'projects');
-const INSTANCE_DIR = path.join(__dirname, 'instance');
+const PROJECTS_DIR = process.env.YARIS_PROJECTS_DIR || path.join(__dirname, 'projects');
+const INSTANCE_DIR = process.env.YARIS_INSTANCE_DIR || path.join(__dirname, 'instance');
 
 if (!fs.existsSync(PROJECTS_DIR)) fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 if (!fs.existsSync(INSTANCE_DIR)) fs.mkdirSync(INSTANCE_DIR, { recursive: true });
@@ -2667,6 +2670,137 @@ function cleanCategoryValue(val) {
     return s;
 }
 
+// --------------------------------------------------------------------------
+// Excel Import Mapping Profiles API
+// --------------------------------------------------------------------------
+app.get('/api/excel-mappings', (req, res) => {
+    try {
+        const profiles = listMappingProfiles();
+        res.json(profiles);
+    } catch (e) {
+        res.status(500).json({ error: 'Eşleştirme profilleri yüklenemedi: ' + e.message });
+    }
+});
+
+app.post('/api/excel-mappings', (req, res) => {
+    try {
+        const { name, mapping } = req.body || {};
+        if (!name || typeof name !== 'string' || !name.trim()) {
+            return res.status(400).json({ error: 'Profil adı zorunludur' });
+        }
+        if (!mapping || typeof mapping !== 'object') {
+            return res.status(400).json({ error: 'Geçersiz eşleştirme verisi' });
+        }
+        const saved = saveMappingProfile(name.trim(), mapping);
+        res.json({ success: true, profile: saved });
+    } catch (e) {
+        res.status(500).json({ error: 'Eşleştirme profili kaydedilemedi: ' + e.message });
+    }
+});
+
+app.delete('/api/excel-mappings/:name', (req, res) => {
+    try {
+        const name = req.params.name;
+        if (!name) return res.status(400).json({ error: 'Profil adı belirtilmedi' });
+        deleteMappingProfile(name);
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ error: 'Eşleştirme profili silinemedi: ' + e.message });
+    }
+});
+
+// --------------------------------------------------------------------------
+// Parse Excel File Endpoint (Preview & Header extraction without DB write)
+// --------------------------------------------------------------------------
+app.post('/api/athletes/parse-excel', requireActiveProject, upload.single('file'), (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Dosya seçilmedi veya yüklenemedi' });
+
+    const originalName = (req.file.originalname || '').toLowerCase();
+    if (!originalName.endsWith('.xlsx') && !originalName.endsWith('.xls')) {
+        return res.status(400).json({ error: 'Yalnızca Excel (.xlsx, .xls) dosyaları desteklenir' });
+    }
+
+    try {
+        const workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: true });
+        if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+            return res.status(400).json({ error: 'Excel dosyası herhangi bir sayfa içermiyor' });
+        }
+        const sheetName = workbook.SheetNames[0];
+        const sheet = workbook.Sheets[sheetName];
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+        if (!rows || rows.length === 0) {
+            return res.status(400).json({ error: 'Excel sayfası tamamen boş' });
+        }
+
+        const rawHeaders = rows[0] || [];
+        const headers = rawHeaders.map((h, i) => {
+            const str = String(h != null ? h : '').trim();
+            return str || `Kolon_${i + 1}`;
+        });
+
+        const dataRows = [];
+        for (let i = 1; i < rows.length; i++) {
+            const r = rows[i];
+            if (!r) continue;
+            const hasData = r.some(cell => cell !== '' && cell !== null && cell !== undefined);
+            if (!hasData) continue;
+            const rowData = [];
+            for (let c = 0; c < headers.length; c++) {
+                let cellVal = r[c];
+                if (cellVal instanceof Date) {
+                    const hh = String(cellVal.getHours()).padStart(2, '0');
+                    const mm = String(cellVal.getMinutes()).padStart(2, '0');
+                    const ss = String(cellVal.getSeconds()).padStart(2, '0');
+                    cellVal = `${hh}:${mm}:${ss}`;
+                } else if (cellVal !== null && cellVal !== undefined) {
+                    cellVal = String(cellVal).trim();
+                } else {
+                    cellVal = '';
+                }
+                rowData.push(cellVal);
+            }
+            dataRows.push(rowData);
+        }
+
+        res.json({
+            success: true,
+            fileName: req.file.originalname,
+            sheetNames: workbook.SheetNames,
+            activeSheet: sheetName,
+            headers,
+            rows: dataRows,
+            totalRows: dataRows.length
+        });
+    } catch (e) {
+        console.error('[Excel Parse Error]', e);
+        res.status(400).json({ error: 'Excel dosyası okunamadı veya bozuk: ' + (e.message || 'Bilinmeyen hata') });
+    }
+});
+
+// Helper dictionary to normalize application field keys from Turkish labels or English codes
+const APP_FIELD_NORM_MAP = {
+    'numara': 'bib_number', 'bib_number': 'bib_number', 'bib': 'bib_number', 'no': 'bib_number',
+    'adı': 'first_name', 'adi': 'first_name', 'ad': 'first_name', 'first_name': 'first_name', 'isim': 'first_name',
+    'soyadı': 'last_name', 'soyadi': 'last_name', 'soyad': 'last_name', 'last_name': 'last_name', 'soyisim': 'last_name',
+    'cinsiyet': 'gender', 'gender': 'gender',
+    'lisans no': 'license_number', 'lisans_no': 'license_number', 'license_number': 'license_number', 'lisans': 'license_number',
+    'takım': 'team', 'takim': 'team', 'team': 'team', 'kulüp': 'team', 'kulup': 'team',
+    'doğum yılı': 'birth_year', 'dogum_yili': 'birth_year', 'birth_year': 'birth_year', 'yil': 'birth_year', 'yıl': 'birth_year',
+    'chip no': 'chip_number', 'chip_no': 'chip_number', 'chip_number': 'chip_number', 'çip no': 'chip_number', 'cip no': 'chip_number',
+    'chip id': 'chip_id', 'chip_id': 'chip_id', 'çip id': 'chip_id', 'cip id': 'chip_id', 'transponder': 'chip_id',
+    'kategori': 'category', 'category': 'category',
+    'alt kategori': 'subcategory', 'alt_kategori': 'subcategory', 'subcategory': 'subcategory',
+    'çıkış saati': 'athlete_start_time', 'cikis_saati': 'athlete_start_time', 'athlete_start_time': 'athlete_start_time',
+    'saat': 'print_start_time', 'print_start_time': 'print_start_time',
+    'sıra': 'order_index', 'sira': 'order_index', 'order_index': 'order_index'
+};
+
+function normalizeAppFieldKey(rawKey) {
+    if (!rawKey) return '';
+    const clean = String(rawKey).trim().toLowerCase();
+    return APP_FIELD_NORM_MAP[clean] || clean;
+}
+
 app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'), (req, res) => {
     if (!req.file) return res.status(400).json({ error: 'Dosya yüklenmedi' });
 
@@ -2682,6 +2816,16 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                           req.query?.create_missing_categories === 'true' ||
                           req.query?.createMissingCategories === 'true';
 
+    // Parse custom mapping if provided
+    let userMapping = null;
+    if (req.body?.mapping) {
+        try {
+            userMapping = typeof req.body.mapping === 'string' ? JSON.parse(req.body.mapping) : req.body.mapping;
+        } catch (e) {
+            console.warn('[import-xlsx] Failed to parse custom mapping json:', e);
+        }
+    }
+
     try {
         const workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: true });
         const sheetName = workbook.SheetNames[0];
@@ -2696,7 +2840,69 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
         const config = loadProjectConfig(activeProjectName);
         const isLap = config ? (config.is_lap_race !== false) : true;
 
-        const headers = rows[0].map(h => normalizeHeaderKey(h));
+        const rawHeaders = (rows[0] || []).map(h => String(h != null ? h : '').trim());
+        const defaultHeaders = rawHeaders.map(h => normalizeHeaderKey(h));
+
+        // Build column index map for custom mapping if provided
+        // userMapping could be { "bib_number": "Göğüs No", "first_name": "Ad", ... } or { "Numara": "Göğüs No", ... }
+        // or { "Göğüs No": "bib_number" }
+        const fieldToColIdx = {};
+        if (userMapping && typeof userMapping === 'object' && Object.keys(userMapping).length > 0) {
+            Object.entries(userMapping).forEach(([k, v]) => {
+                if (!k || !v) return;
+                const normKey = normalizeAppFieldKey(k);
+                const normVal = normalizeAppFieldKey(v);
+
+                // Check if k is app field and v is Excel header
+                let excelHeaderTarget = null;
+                let appFieldKey = null;
+
+                if (APP_FIELD_NORM_MAP[normKey]) {
+                    appFieldKey = APP_FIELD_NORM_MAP[normKey];
+                    excelHeaderTarget = String(v).trim();
+                } else if (APP_FIELD_NORM_MAP[normVal]) {
+                    appFieldKey = APP_FIELD_NORM_MAP[normVal];
+                    excelHeaderTarget = String(k).trim();
+                }
+
+                if (appFieldKey && excelHeaderTarget) {
+                    const colIdx = rawHeaders.findIndex(h => h.toLowerCase() === excelHeaderTarget.toLowerCase());
+                    if (colIdx !== -1) {
+                        fieldToColIdx[appFieldKey] = colIdx;
+                    }
+                }
+            });
+        }
+
+        function extractRecordFromRow(row) {
+            const record = {};
+            if (Object.keys(fieldToColIdx).length > 0) {
+                // Use custom mapping
+                Object.entries(fieldToColIdx).forEach(([fieldKey, colIdx]) => {
+                    let val = row[colIdx];
+                    if (val instanceof Date) {
+                        const hh = String(val.getHours()).padStart(2, '0');
+                        const mm = String(val.getMinutes()).padStart(2, '0');
+                        const ss = String(val.getSeconds()).padStart(2, '0');
+                        val = `${hh}:${mm}:${ss}`;
+                    }
+                    record[fieldKey] = val;
+                });
+            } else {
+                // Fallback to auto-detected default headers
+                defaultHeaders.forEach((h, colIdx) => {
+                    let val = row[colIdx];
+                    if (val instanceof Date) {
+                        const hh = String(val.getHours()).padStart(2, '0');
+                        const mm = String(val.getMinutes()).padStart(2, '0');
+                        const ss = String(val.getSeconds()).padStart(2, '0');
+                        val = `${hh}:${mm}:${ss}`;
+                    }
+                    record[h] = val;
+                });
+            }
+            return record;
+        }
 
         // Step 1: Scan for missing categories and missing subcategories
         const missingCategoryNames = [];
@@ -2707,10 +2913,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
         for (let i = 1; i < rows.length; i++) {
             const row = rows[i];
             if (!row || row.length === 0) continue;
-            const record = {};
-            headers.forEach((h, colIdx) => {
-                record[h] = row[colIdx];
-            });
+            const record = extractRecordFromRow(row);
 
             const bib = Number(record.bib_number);
             const fn = String(record.first_name || '').trim();
@@ -2762,7 +2965,22 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
         // Step 2: If confirmed, create the missing categories & subcategories under the active race
         const createdCategories = [];
         const createdSubcategories = [];
-        if (!data.nextSubcategoryId) data.nextSubcategoryId = 1;
+        
+        let maxExistingCatId = 0;
+        data.categories.forEach(c => {
+            if (c.id > maxExistingCatId) maxExistingCatId = c.id;
+            if (Array.isArray(c.subcategories)) {
+                c.subcategories.forEach(s => {
+                    if (s.id > maxExistingCatId) maxExistingCatId = s.id;
+                });
+            }
+        });
+        if (!data.nextCategoryId || data.nextCategoryId <= maxExistingCatId) {
+            data.nextCategoryId = maxExistingCatId + 1;
+        }
+        if (!data.nextSubcategoryId || data.nextSubcategoryId <= maxExistingCatId) {
+            data.nextSubcategoryId = maxExistingCatId + 1;
+        }
 
         if (createMissing) {
             for (const catName of missingCategoryNames) {
@@ -2770,8 +2988,9 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     continue;
                 }
                 const assignedColor = getNextCategoryColor(data.categories);
+                const newCatId = Math.max(data.nextCategoryId++, data.nextSubcategoryId++);
                 const newCat = {
-                    id: data.nextCategoryId++,
+                    id: newCatId,
                     name: catName,
                     sort_order: data.categories.length,
                     number_of_laps: isLap ? 1 : null,
@@ -2793,10 +3012,10 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             for (const subItem of missingSubcategories) {
                 let parentCat = data.categories.find(c => (c.name || '').trim().toLowerCase() === subItem.category.toLowerCase());
                 if (!parentCat) {
-                    // Create parent category if needed
                     const assignedColor = getNextCategoryColor(data.categories);
+                    const newParentId = Math.max(data.nextCategoryId++, data.nextSubcategoryId++);
                     parentCat = {
-                        id: data.nextCategoryId++,
+                        id: newParentId,
                         name: subItem.category,
                         sort_order: data.categories.length,
                         number_of_laps: isLap ? 1 : null,
@@ -2820,8 +3039,9 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                 }
 
                 if (!parentCat.subcategories.some(s => (s.name || '').trim().toLowerCase() === subItem.subcategory.toLowerCase())) {
+                    const newSubId = Math.max(data.nextCategoryId++, data.nextSubcategoryId++);
                     const newSub = {
-                        id: data.nextSubcategoryId++,
+                        id: newSubId,
                         name: subItem.subcategory,
                         sort_order: parentCat.subcategories.length
                     };
@@ -2840,15 +3060,13 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
         let imported = 0;
         let updated = 0;
         const errors = [];
+        const seenBibs = new Map();
         let hasAnySubcategoryAssigned = false;
 
         for (let i = 1; i < rows.length; i++) {
             const row = rows[i];
             if (!row || row.length === 0) continue;
-            const record = {};
-            headers.forEach((h, colIdx) => {
-                record[h] = row[colIdx];
-            });
+            const record = extractRecordFromRow(row);
 
             const bib = Number(record.bib_number);
             const fn = String(record.first_name || '').trim();
@@ -2861,6 +3079,13 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             if (isNaN(bib) || bib <= 0 || !Number.isInteger(bib)) {
                 errors.push(`Satır ${i + 1}: Numara pozitif bir tam sayı olmalıdır (${record.bib_number})`);
                 continue;
+            }
+
+            // Duplicate bib check in imported file
+            if (seenBibs.has(bib)) {
+                errors.push(`Satır ${i + 1}: Numara #${bib} dosya içerisinde birden fazla satırda (${seenBibs.get(bib)}. ve ${i + 1}. satır) mevcut.`);
+            } else {
+                seenBibs.set(bib, i + 1);
             }
 
             let categoryId = null;
@@ -2888,7 +3113,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
 
             // Parse Çıkış Saati (athlete_start_time)
             let startTimeParsed = null;
-            if (record.athlete_start_time !== undefined) {
+            if (record.athlete_start_time !== undefined && record.athlete_start_time !== '' && record.athlete_start_time !== null) {
                 const parsed = parseAthleteStartTimeInput(record.athlete_start_time);
                 if (!parsed.valid) {
                     errors.push(`Satır ${i + 1} (#${bib}): Geçersiz Çıkış Saati ('${parsed.raw}'). Saat formatı SS:DD:SS (örn: 10:01:30) olmalıdır.`);
@@ -2899,8 +3124,19 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
 
             // Parse Saat (print_start_time)
             let printStartTimeParsed = null;
-            if (record.print_start_time !== undefined) {
+            if (record.print_start_time !== undefined && record.print_start_time !== '' && record.print_start_time !== null) {
                 printStartTimeParsed = parseAthleteStringField(record.print_start_time);
+            }
+
+            // Parse Birth Year
+            let birthYearParsed = null;
+            if (record.birth_year !== undefined && record.birth_year !== '' && record.birth_year !== null) {
+                const y = Number(record.birth_year);
+                if (!isNaN(y) && y >= 1900 && y <= 2100) {
+                    birthYearParsed = y;
+                } else {
+                    errors.push(`Satır ${i + 1} (#${bib}): Geçersiz Doğum Yılı ('${record.birth_year}'). 1900-2100 arası olmalıdır.`);
+                }
             }
 
             const existingAthlete = data.athletes.find(a => a.bib_number === bib);
@@ -2910,7 +3146,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                 if (record.gender !== undefined) existingAthlete.gender = parseAthleteGenderField(record.gender);
                 if (record.license_number !== undefined) existingAthlete.license_number = parseAthleteStringField(record.license_number);
                 if (record.team !== undefined) existingAthlete.team = parseAthleteStringField(record.team);
-                if (record.birth_year !== undefined) existingAthlete.birth_year = (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null;
+                if (birthYearParsed !== null) existingAthlete.birth_year = birthYearParsed;
                 if (record.chip_number !== undefined) existingAthlete.chip_number = normalizeChipValue(record.chip_number);
                 if (record.chip_id !== undefined) existingAthlete.chip_id = normalizeChipValue(record.chip_id);
                 if (categoryId) existingAthlete.category_id = categoryId;
@@ -2934,7 +3170,7 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
                     gender: parseAthleteGenderField(record.gender),
                     license_number: parseAthleteStringField(record.license_number),
                     team: parseAthleteStringField(record.team),
-                    birth_year: (record.birth_year && !isNaN(Number(record.birth_year))) ? Number(record.birth_year) : null,
+                    birth_year: birthYearParsed,
                     athlete_start_time: startTimeParsed,
                     print_start_time: printStartTimeParsed,
                     saat: printStartTimeParsed,
@@ -2966,7 +3202,8 @@ app.post('/api/athletes/import-xlsx', requireActiveProject, upload.single('file'
             createdSubcategories
         });
     } catch (e) {
-        res.status(400).json({ error: 'Dosya okunamadı - geçerli bir .xlsx dosyası mı?' });
+        console.error('[Import Error]', e);
+        res.status(400).json({ error: 'İçe aktarma sırasında hata oluştu: ' + (e.message || 'Geçerli bir Excel dosyası mı?') });
     }
 });
 
