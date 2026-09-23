@@ -98,16 +98,18 @@ npm run dist
 ```
 
 Generated packages will be output to the `dist/` directory:
-- Windows: `dist/Yaris-Takip-Setup-1.0.0.exe`
-- macOS: `dist/Yaris-Takip-1.0.0-x64.dmg` and `dist/Yaris-Takip-1.0.0-arm64.dmg`
+- Windows: `dist/Yaris-Takip-Setup-1.0.0.exe` (x64 NSIS installer)
+- macOS (macOS 13.0 Ventura & newer):
+  - Intel Macs: `dist/Yaris-Takip-macOS-x64.dmg`
+  - Apple Silicon Macs: `dist/Yaris-Takip-macOS-arm64.dmg`
 
 ### Automated Builds with GitHub Actions
 
 The repository includes GitHub Actions workflows under `.github/workflows/`:
 
 - **`.github/workflows/build-windows.yml`**: Builds the Windows x64 NSIS installer on `windows-latest` and uploads the `Yaris-Takip-Windows` artifact.
-- **`.github/workflows/build-macos.yml`**: Builds the macOS DMG installer on `macos-latest` and uploads the `Yaris-Takip-macOS` artifact.
-- **`.github/workflows/release.yml`**: Unified release workflow triggered on version tags (`v*.*.*`) or manual dispatch to build both installers and draft a GitHub Release.
+- **`.github/workflows/build-macos.yml`**: Builds the macOS DMG installers for macOS 13+ (Ventura, Sonoma, Sequoia, and later) with `MACOSX_DEPLOYMENT_TARGET=13.0` on `macos-latest` and uploads the `Yaris-Takip-macOS` artifact containing both x64 and arm64 DMGs.
+- **`.github/workflows/release.yml`**: Unified release workflow triggered on version tags (`v*.*.*`) or manual dispatch to build both Windows and macOS installers and draft a GitHub Release.
 
 Workflows trigger automatically on:
 - Manual execution via **GitHub → Actions → Run workflow** (`workflow_dispatch`)

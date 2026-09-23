@@ -46,8 +46,10 @@ jobs:
           retention-days: 30
 
   build-macos:
-    name: macOS (.dmg)
+    name: macOS (.dmg - macOS 13+ x64 & arm64)
     runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -66,9 +68,19 @@ jobs:
             npm install
           fi
 
-      - name: Build macOS Installer (.dmg)
-        run: npm run dist:mac
+      - name: Rebuild native dependencies (if any)
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          npx @electron/rebuild || echo "No native compilation required"
         env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+      - name: Build macOS Installer (.dmg)
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          npm run dist:mac
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload macOS Artifact

@@ -13,9 +13,9 @@
     "electron": "electron .",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win --x64",
-    "dist:mac": "electron-builder --mac --x64",
+    "dist:mac": "electron-builder --mac",
+    "dist:mac:x64": "electron-builder --mac --x64",
     "dist:mac:arm64": "electron-builder --mac --arm64",
-    "dist:mac:all": "electron-builder --mac",
     "dist:dir": "electron-builder --dir"
   },
   "build": {
@@ -53,13 +53,18 @@
         {
           "target": "dmg",
           "arch": [
-            "x64"
+            "x64",
+            "arm64"
           ]
         }
       ],
       "category": "public.app-category.sports",
       "icon": "build/icon.icns",
-      "artifactName": "Yaris-Takip-${version}-${arch}.${ext}",
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "LSMinimumSystemVersion": "13.0"
+      },
+      "artifactName": "Yaris-Takip-macOS-${arch}.${ext}",
       "hardenedRuntime": false,
       "gatekeeperAssess": false
     },

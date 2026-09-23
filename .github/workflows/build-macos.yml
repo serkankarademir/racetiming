@@ -11,8 +11,10 @@ on:
 
 jobs:
   build-macos:
-    name: Build macOS Installer
+    name: Build macOS Installer (macOS 13+ x64 & arm64)
     runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
 
     steps:
       - name: Checkout repository
@@ -32,12 +34,22 @@ jobs:
             npm install
           fi
 
-      - name: Build macOS Installer (.dmg)
-        run: npm run dist:mac
+      - name: Rebuild native dependencies (if any)
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          npx @electron/rebuild || echo "No native compilation required"
         env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+      - name: Build macOS DMGs (.dmg)
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          npm run dist:mac
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload macOS Artifact
+      - name: Upload macOS Artifacts (x64 and arm64 DMGs)
         uses: actions/upload-artifact@v4
         with:
           name: Yaris-Takip-macOS
